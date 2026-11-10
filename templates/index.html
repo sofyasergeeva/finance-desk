@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block main_class %} home-main{% endblock %}
+{% block content %}
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <h1 id="hero-title">Оформите заказ</h1>
+      <p>Печатаем документы и наносим ваш дизайн на футболки</p>
+      <div class="hero-actions">
+        <button class="primary-button" type="button" data-auth-dialog aria-haspopup="dialog">
+          {{ icon('upload') }} Загрузить файл
+        </button>
+        <button class="secondary-button" type="button" data-auth-dialog aria-haspopup="dialog">
+          {{ icon('shirt') }} Заказать мерч
+        </button>
+      </div>
+    </div>
+
+    <img class="hero-visual" src="{{ url_for('static', filename='images/order-folder.webp') }}" width="969" height="763" alt="">
+  </section>
+
+  <section class="order-guide" aria-labelledby="order-guide-title">
+    <h2 id="order-guide-title">Как оформить заказ</h2>
+    <ol class="order-steps" role="list">
+      {% for symbol, label in (
+        ('user-round', 'Войдите или зарегистрируйтесь'),
+        ('upload', 'Загрузите файл'),
+        ('sliders-horizontal', 'Выберите параметры'),
+        ('receipt-text', 'Оформите заказ'),
+        ('list-checks', 'Отслеживайте статус'),
+        ('map-pin', 'Заберите в типографии')
+      ) %}
+        <li>
+          <span class="step-icon">{{ icon(symbol) }}</span>
+          <span>{{ label }}</span>
+        </li>
+      {% endfor %}
+    </ol>
+  </section>
+{% endblock %}

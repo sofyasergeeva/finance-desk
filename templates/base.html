@@ -1,0 +1,122 @@
+{# Возвращает SVG-значок, name — идентификатор в спрайте -#}
+{% macro icon(name) -%}
+  <svg class="icon" aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24">
+    <use href="{{ url_for('static', filename='images/lucide.svg') }}#{{ name }}"></use>
+  </svg>
+{%- endmacro %}
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101923">
+    <meta name="description" content="Печать документов A4 и A3, переплет и футболки с принтом в Оренбурге">
+    <title>{% block title %}ОКЭИ ПЕЧАТЬ — печать документов в Оренбурге{% endblock %}</title>
+    <link rel="icon" href="{{ url_for('static', filename='images/logo.svg') }}" type="image/svg+xml">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='main.js') }}" defer></script>
+  </head>
+  <body>
+    {% set login_url = config.get('LOGIN_URL') %}
+    <a class="skip-link" href="#main">К содержимому</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="{{ url_for('index') }}" aria-label="ОКЭИ ПЕЧАТЬ — главная">
+          <img src="{{ url_for('static', filename='images/logo.svg') }}" alt="" width="38" height="24">
+          <span>ОКЭИ <strong>ПЕЧАТЬ</strong></span>
+        </a>
+
+        <nav aria-label="Основная навигация">
+          <details class="header-menu services-menu" id="services">
+            <summary>Услуги {{ icon('chevron-down') }}</summary>
+            <div class="header-panel services-panel">
+              <ul class="service-types" role="list">
+                <li>{{ icon('printer') }} Печать документов A4 и A3</li>
+                <li>{{ icon('file-text') }} Брошюровка и переплет</li>
+                <li>{{ icon('shirt') }} Футболки с принтом</li>
+              </ul>
+              <details class="price-details">
+                <summary>{{ icon('receipt-text') }} Прайс {{ icon('chevron-down') }}</summary>
+                <p>Стоимость печати зависит от формата, цветности, числа сторон, тиража и переплета. Стоимость футболок зависит от варианта печати и тиража. Актуальные цены уточняйте в типографии.</p>
+              </details>
+            </div>
+          </details>
+        </nav>
+
+        <div class="header-meta">
+          <a class="header-address" href="https://yandex.ru/maps/?text=Оренбург%2C%20улица%20Чкалова%2C%2011">
+            {{ icon('map-pin') }} Чкалова, 11
+          </a>
+          {% set opening = "09:00" %}
+          {% set lunch = ("13:00", "13:45") %}
+          {% set workdays = (
+            ("Понедельник", "17:00"),
+            ("Вторник", "17:00"),
+            ("Среда", "17:00"),
+            ("Четверг", "17:00"),
+            ("Пятница", "16:40"),
+            ("Суббота", none),
+            ("Воскресенье", none)
+          ) %}
+          <div class="header-actions">
+            <details class="header-menu hours-menu" id="hours">
+              <summary>
+                <span class="status-dot" aria-hidden="true"></span>
+                <span class="hours-status">
+                  <span data-hours-label>График работы</span>
+                  <span class="hours-next" data-hours-next hidden></span>
+                </span>
+                {{ icon('chevron-down') }}
+              </summary>
+              <div class="header-panel hours-panel">
+                <h2>График работы</h2>
+                <dl class="schedule">
+                  {% for day, closing in workdays %}
+                    <div data-workday>
+                      <dt>{{ day }}</dt>
+                      <dd>
+                        {% if closing %}
+                          <time datetime="{{ opening }}">{{ opening }}</time>–<time datetime="{{ closing }}">{{ closing }}</time>
+                        {% else %}
+                          Выходной
+                        {% endif %}
+                      </dd>
+                    </div>
+                  {% endfor %}
+                </dl>
+                <p class="schedule-break" data-work-break>Обед в рабочие дни с <time datetime="{{ lunch[0] }}">{{ lunch[0] }}</time> до <time datetime="{{ lunch[1] }}">{{ lunch[1] }}</time></p>
+                <p class="schedule-note">В праздники график может меняться</p>
+              </div>
+            </details>
+            {% if login_url %}
+              <a class="secondary-button header-login" href="{{ login_url }}">{{ icon('user-round') }} Войти</a>
+            {% else %}
+              <button class="secondary-button header-login" type="button" disabled>{{ icon('user-round') }} Войти</button>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="container{% block main_class %}{% endblock %}" id="main" tabindex="-1">{% block content %}{% endblock %}</main>
+
+    <footer class="site-footer container">© ОКЭИ ПЕЧАТЬ</footer>
+
+    <dialog id="auth-dialog" aria-labelledby="auth-dialog-title">
+      <div class="dialog-header">
+        <h2 id="auth-dialog-title">Войдите, чтобы продолжить</h2>
+        <form method="dialog">
+          <button class="close-button" aria-label="Закрыть окно" autofocus>{{ icon('x') }}</button>
+        </form>
+      </div>
+      <div class="dialog-actions">
+        {% if login_url %}
+          <a class="primary-button" href="{{ login_url }}">Войти</a>
+        {% else %}
+          <button class="primary-button" type="button" disabled>Войти</button>
+        {% endif %}
+      </div>
+    </dialog>
+  </body>
+</html>
