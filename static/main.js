@@ -17,7 +17,7 @@ const localClock = new Intl.DateTimeFormat("en-GB", {
 let highlightedDay = -1;
 
 /**
- * Читает интервал работы
+ * Читает время из графика
  * @param {HTMLElement} row Строка графика или перерыва
  * @returns {number[]} Минуты от полуночи, пустой массив в выходной
  */
@@ -41,7 +41,7 @@ function formatTime(minutes) {
 
 /**
  * Определяет статус работы
- * @param {number} day День недели от 0 (понедельник) до 6 (воскресенье)
+ * @param {number} day Номер дня недели, 0 для понедельника
  * @param {number} minutes Минуты от полуночи по Оренбургу
  * @returns {{open: boolean, label: string, next: string}} Статус и время открытия или закрытия
  */
@@ -94,7 +94,7 @@ function updateHours() {
   }
 }
 
-/** Обновляет статус в начале каждой минуты */
+/** Планирует обновление на начало следующей минуты */
 function tick() {
   updateHours();
   window.setTimeout(tick, 60_000 - Date.now() % 60_000);
@@ -105,7 +105,7 @@ const servicesToggle = servicesMenu.querySelector("summary");
 const authDialog = document.querySelector("#auth-dialog");
 let servicesHoverOnly = false;
 
-/** Закрывает меню услуг */
+/** Закрывает меню и сбрасывает состояние наведения */
 function closeServices() {
   servicesHoverOnly = false;
   servicesMenu.open = false;
@@ -167,3 +167,46 @@ document.addEventListener("visibilitychange", () => {
 });
 
 tick();
+
+const registrationForm = document.querySelector("#registration-form");
+if (registrationForm) {
+  const categorySelect = registrationForm.elements.customer_category;
+  const categoryFields = registrationForm.querySelectorAll("[data-category-field]");
+  const studyGroup = registrationForm.elements.study_group;
+
+  /** Показывает поля категории и меняет их обязательность */
+  function updateCategoryFields() {
+    for (const field of categoryFields) {
+      const input = field.querySelector("input");
+      field.hidden = field.dataset.categoryField !== categorySelect.value;
+      input.disabled = field.hidden;
+      input.required = !field.hidden && input.hasAttribute("data-category-required");
+    }
+  }
+
+  /**
+   * Меняет регистр букв группы и сохраняет курсор
+   * @param {InputEvent|CompositionEvent} [event] Событие ввода
+   */
+  function uppercaseStudyGroup(event) {
+    if (event?.isComposing) return;
+    const { value, selectionStart, selectionEnd, selectionDirection } = studyGroup;
+    const uppercase = value.toUpperCase();
+    if (value === uppercase) return;
+
+    studyGroup.value = uppercase;
+    studyGroup.setSelectionRange(
+      value.slice(0, selectionStart).toUpperCase().length,
+      value.slice(0, selectionEnd).toUpperCase().length,
+      selectionDirection,
+    );
+  }
+
+  categorySelect.addEventListener("change", updateCategoryFields);
+  studyGroup.addEventListener("input", uppercaseStudyGroup);
+  studyGroup.addEventListener("compositionend", uppercaseStudyGroup);
+  window.addEventListener("pageshow", updateCategoryFields);
+  updateCategoryFields();
+  uppercaseStudyGroup();
+  registrationForm.querySelector('[aria-invalid="true"]')?.focus();
+}

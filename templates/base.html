@@ -1,4 +1,4 @@
-{# Возвращает SVG-значок, name — идентификатор в спрайте -#}
+{# Вставляет значок Lucide по идентификатору name -#}
 {% macro icon(name) -%}
   <svg class="icon" aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24">
     <use href="{{ url_for('static', filename='images/lucide.svg') }}#{{ name }}"></use>
@@ -105,7 +105,7 @@
 
     <dialog id="auth-dialog" aria-labelledby="auth-dialog-title">
       <div class="dialog-header">
-        <h2 id="auth-dialog-title">Войдите, чтобы продолжить</h2>
+        <h2 id="auth-dialog-title">{% if login_url %}Войдите, чтобы продолжить{% else %}Создайте учетную запись{% endif %}</h2>
         <form method="dialog">
           <button class="close-button" aria-label="Закрыть окно" autofocus>{{ icon('x') }}</button>
         </form>
@@ -114,7 +114,7 @@
         {% if login_url %}
           <a class="primary-button" href="{{ login_url }}">Войти</a>
         {% else %}
-          <button class="primary-button" type="button" disabled>Войти</button>
+          <a class="primary-button" href="{{ url_for('accounts.register') }}">Зарегистрироваться</a>
         {% endif %}
       </div>
     </dialog>
