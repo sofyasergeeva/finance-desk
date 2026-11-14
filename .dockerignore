@@ -1,0 +1,15 @@
+**
+!*.py
+!requirements.txt
+!templates/**/*.html
+!static/**/*.css
+!static/**/*.js
+!static/fonts/**/*.woff2
+!static/fonts/OFL.txt
+!static/images/**/*.svg
+!static/images/**/*.webp
+!static/images/LUCIDE-LICENSE.txt
+
+**/.*
+test*.py
+*test.py

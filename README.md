@@ -14,23 +14,40 @@
 
 [Лицензия шрифта Manrope](static/fonts/OFL.txt) · [Лицензия иконок Lucide](static/images/LUCIDE-LICENSE.txt)
 
-## Запуск в Windows
+## Запуск в Docker
 
-Нужен Python 3.11 или новее. Выполните команды в PowerShell из папки проекта
+Запустите Docker Desktop и выполните команды в PowerShell из папки проекта. Нужен Docker Compose 2.22.0 или новее
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m flask --app app init-db
-.\.venv\Scripts\python.exe -m flask --app app run
-```
-
-`init-db` готовит локальную базу и ключ Flask в каталоге `instance`. Для повторного запуска достаточно команды `run`
-
-[Открыть сайт](http://127.0.0.1:5000/) · [Регистрация](http://127.0.0.1:5000/register)
-
-После `init-db` можно создать администратора. Команда запросит логин и пароль
+Для нового тома создайте таблицы SQLite и ключ Flask
 
 ```powershell
-.\.venv\Scripts\python.exe -m flask --app app create-admin
+docker compose run --rm --build web python -m flask --app app init-db
 ```
+
+Запустите приложение с Compose Watch
+
+```powershell
+docker compose up --build --watch
+```
+
+[Открыть сайт](http://127.0.0.1:8000/) · [Регистрация](http://127.0.0.1:8000/register)
+
+Compose пересобирает образ при изменении кода, шаблонов, статики и зависимостей. Чтобы увидеть изменения, обновите страницу
+
+Для создания администратора выполните команду в другом окне PowerShell. Логин и пароль вводятся по запросу, пароль скрыт
+
+```powershell
+docker compose exec web python -m flask --app app create-admin
+```
+
+Для остановки нажмите `Ctrl+C` или выполните `docker compose down`. База и ключ Flask хранятся в именованном томе `instance`. Команда `docker compose down -v` удаляет том вместе с данными
+
+## Локальные тесты в Docker
+
+Для запуска нужен собранный образ `tipografiya-web`. При необходимости соберите его командой `docker compose build web`
+
+```powershell
+docker run --rm --mount "type=bind,source=$($PWD.Path)\tests,target=/tests,readonly" tipografiya-web python -m unittest discover -s /tests -v
+```
+
+Тесты берутся из локального каталога `tests` и используют временную базу SQLite в одноразовом контейнере

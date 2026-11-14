@@ -1,0 +1,14 @@
+services:
+  web:
+    build: .
+    ports:
+      - "127.0.0.1:8000:5000"
+    volumes:
+      - instance:/app/instance
+    develop:
+      watch:
+        - action: rebuild
+          path: .
+
+volumes:
+  instance:
