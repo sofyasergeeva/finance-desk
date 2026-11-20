@@ -16,11 +16,7 @@ const localClock = new Intl.DateTimeFormat("en-GB", {
 });
 let highlightedDay = -1;
 
-/**
- * Читает время из графика
- * @param {HTMLElement} row Строка графика или перерыва
- * @returns {number[]} Минуты от полуночи, пустой массив в выходной
- */
+/** Возвращает время из строки графика в минутах от полуночи */
 function readHours(row) {
   return [...row.querySelectorAll("time")].map(({ dateTime }) => {
     const [hours, minutes] = dateTime.split(":").map(Number);
@@ -28,11 +24,7 @@ function readHours(row) {
   });
 }
 
-/**
- * Форматирует время для шапки
- * @param {number} minutes Минуты от полуночи
- * @returns {string} Время в ЧЧ:ММ
- */
+/** Переводит минуты от полуночи в формат ЧЧ:ММ */
 function formatTime(minutes) {
   const hours = Math.floor(minutes / 60).toString().padStart(2, "0");
   const remainder = (minutes % 60).toString().padStart(2, "0");
@@ -40,10 +32,8 @@ function formatTime(minutes) {
 }
 
 /**
- * Определяет статус работы
- * @param {number} day Номер дня недели, 0 для понедельника
- * @param {number} minutes Минуты от полуночи по Оренбургу
- * @returns {{open: boolean, label: string, next: string}} Статус и время открытия или закрытия
+ * Возвращает статус работы и время открытия или закрытия
+ * day равен 0 для понедельника, minutes задает время от полуночи по Оренбургу
  */
 function getWorkStatus(day, minutes) {
   const [start, end] = hoursByDay[day];
@@ -94,7 +84,7 @@ function updateHours() {
   }
 }
 
-/** Планирует обновление на начало следующей минуты */
+/** Обновляет график в начале каждой минуты */
 function tick() {
   updateHours();
   window.setTimeout(tick, 60_000 - Date.now() % 60_000);
@@ -103,9 +93,10 @@ function tick() {
 const servicesMenu = document.querySelector("#services");
 const servicesToggle = servicesMenu.querySelector("summary");
 const authDialog = document.querySelector("#auth-dialog");
+const accountMenu = document.querySelector("#account-menu");
 let servicesHoverOnly = false;
 
-/** Закрывает меню и сбрасывает состояние наведения */
+/** Закрывает меню услуг и сбрасывает признак наведения */
 function closeServices() {
   servicesHoverOnly = false;
   servicesMenu.open = false;
@@ -115,6 +106,7 @@ servicesMenu.addEventListener("pointerenter", (event) => {
   if (event.pointerType !== "mouse" || servicesMenu.open) return;
   servicesHoverOnly = true;
   hoursMenu.open = false;
+  accountMenu?.removeAttribute("open");
   servicesMenu.open = true;
 });
 
@@ -147,10 +139,11 @@ for (const trigger of document.querySelectorAll("[data-auth-dialog]")) {
 document.addEventListener("click", (event) => {
   if (!hoursMenu.contains(event.target)) hoursMenu.open = false;
   if (!servicesMenu.contains(event.target)) closeServices();
+  if (!accountMenu?.contains(event.target)) accountMenu?.removeAttribute("open");
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || authDialog.open) return;
+  if (event.key !== "Escape" || authDialog?.open) return;
   if (servicesMenu.open) {
     const shouldRestoreFocus = servicesMenu.contains(document.activeElement);
     closeServices();
@@ -159,6 +152,10 @@ document.addEventListener("keydown", (event) => {
   if (hoursMenu.open) {
     hoursMenu.open = false;
     hoursToggle.focus();
+  }
+  if (accountMenu?.open) {
+    accountMenu.open = false;
+    accountMenu.querySelector("summary").focus();
   }
 });
 
@@ -174,7 +171,7 @@ if (registrationForm) {
   const categoryFields = registrationForm.querySelectorAll("[data-category-field]");
   const studyGroup = registrationForm.elements.study_group;
 
-  /** Показывает поля категории и меняет их обязательность */
+  /** Показывает поля выбранной категории и отмечает обязательные */
   function updateCategoryFields() {
     for (const field of categoryFields) {
       const input = field.querySelector("input");
@@ -185,8 +182,8 @@ if (registrationForm) {
   }
 
   /**
-   * Меняет регистр букв группы и сохраняет курсор
-   * @param {InputEvent|CompositionEvent} [event] Событие ввода
+   * Переводит название группы в верхний регистр и сохраняет курсор
+   * event позволяет дождаться завершения ввода символа
    */
   function uppercaseStudyGroup(event) {
     if (event?.isComposing) return;

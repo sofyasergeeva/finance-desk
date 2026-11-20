@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "form_fields.html" import field with context %}
+{% block title %}Вход в аккаунт · ОКЭИ ПЕЧАТЬ{% endblock %}
+{% block main_class %} account-main auth-main{% endblock %}
+
+{% block content %}
+  <section class="account-card" aria-labelledby="login-title">
+    <h1 id="login-title">Вход в аккаунт</h1>
+    {% for message in get_flashed_messages(category_filter=["auth"]) %}
+      <p role="status">{{ message }}</p>
+    {% endfor %}
+    {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+    <form class="account-form" method="post" action="{{ url_for('auth.login') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {{ field("login", "Логин", autocomplete="username", required=true) }}
+      {{ field("password", "Пароль", "password", "current-password", required=true) }}
+      <button class="primary-button" type="submit">Войти</button>
+    </form>
+    <p class="account-prompt">Нет аккаунта? <a href="{{ url_for('accounts.register') }}">Зарегистрируйтесь</a></p>
+  </section>
+{% endblock %}

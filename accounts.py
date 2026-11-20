@@ -1,7 +1,5 @@
 """Регистрация заказчика и создание администратора"""
 
-import re
-import secrets
 from sqlite3 import SQLITE_CONSTRAINT_UNIQUE
 
 import click
@@ -9,7 +7,6 @@ from flask import (
     Blueprint,
     current_app,
     flash,
-    make_response,
     redirect,
     render_template,
     request,
@@ -20,6 +17,7 @@ from flask.cli import with_appcontext
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash
 
+from auth import LOGIN_PATTERN, PASSWORD_MAX_LENGTH, csrf_token, valid_csrf_token
 from database import ADMIN, CUSTOMER, User, open_session
 
 accounts = Blueprint("accounts", __name__)
@@ -30,16 +28,14 @@ CUSTOMER_CATEGORIES = {
     "staff": "Сотрудник ОКЭИ",
     "other": "Другое",
 }
-LOGIN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{2,31}")
 PASSWORD_MIN_LENGTH = 15
-PASSWORD_MAX_LENGTH = 128
+REGISTRATION_CSRF_KEY = "registration_token"
 
 
 def validate_credentials(login, password):
-    """Возвращает ошибки логина и пароля по именам полей
+    """Возвращает ошибки логина и пароля по полям
 
-    login: Логин без пробелов по краям
-    password: Введенный пароль
+    Логин передается без пробелов по краям
     """
     errors = {}
     if not LOGIN_PATTERN.fullmatch(login):
@@ -53,10 +49,7 @@ def validate_credentials(login, password):
 
 
 def save_account(user, password):
-    """Хеширует пароль и сохраняет учетную запись
-
-    user: Запись с нормализованным логином
-    password: Проверенный пароль
+    """Сохраняет учетную запись с хешем проверенного пароля
 
     Возвращает True при сохранении или False, если логин занят
     """
@@ -73,19 +66,14 @@ def save_account(user, password):
 
 @accounts.route("/register", methods=["GET", "POST"])
 def register():
-    """Возвращает форму регистрации или перенаправление после сохранения"""
+    """Показывает форму и сохраняет учетную запись заказчика"""
     if not current_app.secret_key:
         return render_template("register.html", unavailable=True), 503
 
     fields = {}
     errors = {}
-    csrf_token = session.get("registration_token")
     if request.method == "POST":
-        request.max_content_length = 16_384
-        submitted_token = request.form.get("csrf_token", "")
-        if csrf_token is None or not secrets.compare_digest(
-            csrf_token.encode(), submitted_token.encode()
-        ):
+        if not valid_csrf_token(REGISTRATION_CSRF_KEY):
             return render_template("register.html", invalid_token=True), 400
 
         fields = {
@@ -127,35 +115,25 @@ def register():
                 category_details=fields["category_details"] or None,
             )
             if save_account(user, password):
-                session.pop("registration_token", None)
+                session.pop(REGISTRATION_CSRF_KEY, None)
                 flash("Учетная запись создана", "registration")
                 return redirect(url_for("accounts.register"), code=303)
             errors["login"] = "Этот логин недоступен"
 
-    if csrf_token is None:
-        csrf_token = session["registration_token"] = secrets.token_urlsafe(32)
-    response = make_response(
-        render_template(
-            "register.html",
-            categories=CUSTOMER_CATEGORIES,
-            csrf_token=csrf_token,
-            fields=fields,
-            errors=errors,
-        ),
-        422 if errors else 200,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return response
+    return render_template(
+        "register.html",
+        categories=CUSTOMER_CATEGORIES,
+        csrf_token=csrf_token(REGISTRATION_CSRF_KEY),
+        fields=fields,
+        errors=errors,
+    ), 422 if errors else 200
 
 
 @click.command("create-admin", help="Создать учетную запись администратора")
 @click.option("--login", prompt="Логин")
 @with_appcontext
 def create_admin(login):
-    """Создает администратора из консоли
-
-    login: Логин администратора
-    """
+    """Создает администратора с указанным логином через консоль"""
     login = login.strip()
     click.echo("Символы пароля не отображаются. После ввода нажмите Enter")
     prompt = (

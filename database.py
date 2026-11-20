@@ -1,12 +1,13 @@
-"""Настройка SQLite и модель учетной записи"""
+"""Настройка SQLite, учетные записи и сеансы"""
 
 from pathlib import Path
 
 from flask import current_app
-from sqlalchemy import URL, CheckConstraint, String, create_engine
+from sqlalchemy import URL, CheckConstraint, ForeignKey, String, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 CUSTOMER = "customer"
+WORKER = "worker"
 ADMIN = "admin"
 
 
@@ -33,13 +34,29 @@ class User(Base):
     category_details: Mapped[str | None] = mapped_column(String(120))
 
 
-def configure_database(app):
-    """Подключает SQLite к приложению
+class LoginSession(Base):
+    """Хранит данные сеанса пользователя"""
 
-    app: Приложение Flask с путем к базе в настройках
-    """
+    __tablename__ = "login_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    expires_at: Mapped[int] = mapped_column(index=True)
+
+
+def enable_foreign_keys(connection, _record):
+    """Включает внешние ключи для соединения SQLite"""
+    connection.execute("PRAGMA foreign_keys = ON").close()
+
+
+def configure_database(app):
+    """Подключает SQLite по пути из настроек приложения"""
     url = URL.create("sqlite", database=str(app.config["DATABASE"]))
-    app.extensions["database"] = create_engine(url, hide_parameters=True)
+    engine = create_engine(url, hide_parameters=True)
+    event.listen(engine, "connect", enable_foreign_keys)
+    app.extensions["database"] = engine
 
 
 def open_session():
@@ -48,7 +65,7 @@ def open_session():
 
 
 def create_tables():
-    """Создает отсутствующие таблицы в локальной базе"""
+    """Создает недостающие таблицы"""
     directory = Path(current_app.config["DATABASE"]).parent
     directory.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(current_app.extensions["database"])

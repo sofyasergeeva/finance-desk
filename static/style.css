@@ -40,7 +40,7 @@
 body {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  min-height: 100dvh;
   margin: 0;
   background: var(--background);
   color: var(--text);
@@ -67,7 +67,8 @@ button {
 }
 
 .container {
-  width: min(1280px, calc(100% - 2 * clamp(16px, 3.8vw, 48px)));
+  --container-gutter: clamp(16px, 3.8vw, 48px);
+  width: min(1280px, calc(100% - 2 * var(--container-gutter)));
   margin-inline: auto;
 }
 
@@ -322,7 +323,7 @@ button {
 }
 
 .hero h1,
-.not-found h1 {
+.error-page h1 {
   font-weight: 800;
   line-height: 1.05;
   letter-spacing: -.055em;
@@ -331,12 +332,12 @@ button {
 .hero h1 { font-size: clamp(40px, 5.5vw, 78px); }
 
 @media (min-width: 1100px) {
-  /* Компенсирует отступ слева у крупной буквы «О» */
+  /* Выравнивает крупную букву «О» по левому краю */
   .hero h1 { margin-inline-start: -.02em; }
 }
 
 .hero-copy > p,
-.not-found p {
+.error-page p {
   color: var(--muted);
   font-size: clamp(16px, 1.45vw, 18px);
 }
@@ -402,9 +403,20 @@ button {
   background: var(--surface);
 }
 
-.header-login { min-height: 44px; color: var(--accent); }
+.header-login { min-height: 44px; color: var(--accent); white-space: nowrap; }
 .header-login .icon { width: 17px; height: 17px; }
-.header-login:disabled { color: var(--muted); cursor: default; }
+
+.account-menu-panel {
+  inset-inline: auto 0;
+  top: calc(100% + 6px);
+  width: min(220px, calc(100vw - 32px));
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+}
+
+.account-menu-panel p { color: var(--muted); overflow-wrap: anywhere; }
+.account-menu-panel .secondary-button { width: 100%; }
 
 .hero-visual {
   display: block;
@@ -475,18 +487,6 @@ button {
 
 .step-icon .icon { width: 18px; height: 18px; }
 
-.site-footer {
-  margin-top: auto;
-  padding-block: 20px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.home-main + .site-footer {
-  padding-block-end: clamp(20px, calc(25svh - 205px), 56px);
-}
-
 dialog {
   width: min(490px, calc(100% - 32px));
   max-height: calc(100dvh - 32px);
@@ -527,28 +527,46 @@ dialog::backdrop { background: #050a11bd; }
 
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
+  gap: 10px;
   margin-top: 24px;
 }
 
-.not-found { padding-block: 70px; }
+.error-page { padding-block: 70px; }
 
-.not-found h1 { font-size: clamp(36px, 6vw, 62px); }
+.error-page h1 { font-size: clamp(36px, 6vw, 62px); }
 
-.not-found p {
+.error-page p {
   max-width: 42ch;
   margin-top: 16px;
 }
 
-.not-found .primary-button { margin-top: 24px; }
+.error-page .primary-button { margin-top: 24px; }
 
-.registration-main {
+.account-main {
   padding-block: clamp(24px, 5vw, 56px);
 }
 
-.registration-panel {
+.auth-main {
+  width: 100%;
+  flex: 1 0 auto;
+  display: grid;
+  align-items: center;
+  padding-inline: var(--container-gutter);
+  background: url("images/auth-collage.webp") center / min(112%, 1260px) auto no-repeat;
+}
+
+@media (max-width: 720px) {
+  .auth-main {
+    background-size: auto min(100%, 690px);
+  }
+}
+
+.account-card {
   display: grid;
   gap: 20px;
+  width: 100%;
   max-width: 460px;
   margin-inline: auto;
   padding: clamp(16px, 4vw, 28px);
@@ -557,20 +575,22 @@ dialog::backdrop { background: #050a11bd; }
   background: var(--surface);
 }
 
-.registration-panel h1 {
+.account-card h1 {
   font-size: clamp(26px, 5vw, 34px);
   line-height: 1.2;
   letter-spacing: -.025em;
   text-align: center;
 }
 
-.registration-form,
+.account-card strong { overflow-wrap: anywhere; }
+
+.account-form,
 .form-field {
   display: grid;
   min-width: 0;
 }
 
-.registration-form { gap: 16px; }
+.account-form { gap: 16px; }
 .form-field { gap: 5px; }
 .form-field[hidden] { display: none; }
 .form-field label { font-weight: 700; }
@@ -589,7 +609,20 @@ dialog::backdrop { background: #050a11bd; }
 .form-field [aria-invalid="true"] { border-color: var(--error); }
 .form-error { color: var(--error); }
 .form-hint { color: var(--muted); font-size: 14px; }
-.registration-form .primary-button { width: 100%; }
+.account-form .primary-button { width: 100%; }
+
+.account-prompt { color: var(--muted); text-align: center; }
+.account-prompt a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.account-feedback {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  text-align: center;
+}
 
 @media (min-width: 1280px) {
   .order-guide {

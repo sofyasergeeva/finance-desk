@@ -1,4 +1,4 @@
-{# Вставляет значок Lucide по идентификатору name -#}
+{# Возвращает значок Lucide по имени -#}
 {% macro icon(name) -%}
   <svg class="icon" aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24">
     <use href="{{ url_for('static', filename='images/lucide.svg') }}#{{ name }}"></use>
@@ -17,7 +17,6 @@
     <script src="{{ url_for('static', filename='main.js') }}" defer></script>
   </head>
   <body>
-    {% set login_url = config.get('LOGIN_URL') %}
     <a class="skip-link" href="#main">К содержимому</a>
 
     <header class="site-header">
@@ -89,10 +88,22 @@
                 <p class="schedule-note">В праздники график может меняться</p>
               </div>
             </details>
-            {% if login_url %}
-              <a class="secondary-button header-login" href="{{ login_url }}">{{ icon('user-round') }} Войти</a>
+            {% if g.user %}
+              <details class="header-menu" id="account-menu">
+                <summary class="secondary-button header-login">
+                  {{ icon('user-round') }} Кабинет {{ icon('chevron-down') }}
+                </summary>
+                <div class="header-panel account-menu-panel">
+                  <p>{{ g.user.login }}</p>
+                  <a class="secondary-button" href="{{ g.cabinet_url }}">Открыть кабинет</a>
+                  <form method="post" action="{{ url_for('auth.logout') }}">
+                    <input type="hidden" name="csrf_token" value="{{ g.logout_csrf_token }}">
+                    <button class="secondary-button" type="submit">Выйти</button>
+                  </form>
+                </div>
+              </details>
             {% else %}
-              <button class="secondary-button header-login" type="button" disabled>{{ icon('user-round') }} Войти</button>
+              <a class="secondary-button header-login" href="{{ url_for('auth.login') }}">{{ icon('user-round') }} Войти</a>
             {% endif %}
           </div>
         </div>
@@ -101,22 +112,19 @@
 
     <main class="container{% block main_class %}{% endblock %}" id="main" tabindex="-1">{% block content %}{% endblock %}</main>
 
-    <footer class="site-footer container">© ОКЭИ ПЕЧАТЬ</footer>
-
-    <dialog id="auth-dialog" aria-labelledby="auth-dialog-title">
-      <div class="dialog-header">
-        <h2 id="auth-dialog-title">{% if login_url %}Войдите, чтобы продолжить{% else %}Создайте учетную запись{% endif %}</h2>
-        <form method="dialog">
-          <button class="close-button" aria-label="Закрыть окно" autofocus>{{ icon('x') }}</button>
-        </form>
-      </div>
-      <div class="dialog-actions">
-        {% if login_url %}
-          <a class="primary-button" href="{{ login_url }}">Войти</a>
-        {% else %}
-          <a class="primary-button" href="{{ url_for('accounts.register') }}">Зарегистрироваться</a>
-        {% endif %}
-      </div>
-    </dialog>
+    {% if not g.user %}
+      <dialog id="auth-dialog" aria-labelledby="auth-dialog-title">
+        <div class="dialog-header">
+          <h2 id="auth-dialog-title">Войдите, чтобы продолжить</h2>
+          <form method="dialog">
+            <button class="close-button" aria-label="Закрыть окно" autofocus>{{ icon('x') }}</button>
+          </form>
+        </div>
+        <div class="dialog-actions">
+          <a class="primary-button" href="{{ url_for('auth.login') }}">Войти</a>
+          <a class="secondary-button" href="{{ url_for('accounts.register') }}">Зарегистрироваться</a>
+        </div>
+      </dialog>
+    {% endif %}
   </body>
 </html>

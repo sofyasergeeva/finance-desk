@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · ОКЭИ ПЕЧАТЬ{% endblock %}
+{% block main_class %} account-main{% endblock %}
+
+{% block content %}
+  <section class="account-card" aria-labelledby="cabinet-title">
+    <h1 id="cabinet-title">{{ title }}</h1>
+    <p>Логин <strong>{{ g.user.login }}</strong></p>
+  </section>
+{% endblock %}

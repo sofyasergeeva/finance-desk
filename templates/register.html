@@ -1,40 +1,27 @@
 {% extends "base.html" %}
+{% from "form_fields.html" import field with context %}
 {% block title %}Регистрация · ОКЭИ ПЕЧАТЬ{% endblock %}
-{% block main_class %} registration-main{% endblock %}
-
-{# Параметр category связывает поле со списком категорий #}
-{% macro field(name, label, input_type="text", autocomplete="off", required=false, hint=none, category=none, placeholder=none) %}
-  {% set error = errors.get(name) %}
-  <div class="form-field"{% if category %} data-category-field="{{ category }}"{% endif %}>
-    <label for="{{ name }}">{{ label }}</label>
-    {% if hint %}<p class="form-hint" id="{{ name }}-hint">{{ hint }}</p>{% endif %}
-    <input id="{{ name }}" name="{{ name }}" type="{{ input_type }}" autocomplete="{{ autocomplete }}"
-      {% if input_type != "password" %}value="{{ fields.get(name, '') }}"{% endif %}
-      {% if placeholder %}placeholder="{{ placeholder }}"{% endif %}
-      {% if name == "login" %}autocapitalize="none" spellcheck="false"{% endif %}
-      {% if required and not category %}required{% endif %}
-      {% if required and category %}data-category-required{% endif %}
-      {% if error %}aria-invalid="true"{% endif %}
-      {% if hint or error %}aria-describedby="{% if hint %}{{ name }}-hint{% endif %}{% if hint and error %} {% endif %}{% if error %}{{ name }}-error{% endif %}"{% endif %}>
-    {% if error %}<p class="form-error" id="{{ name }}-error">{{ error }}</p>{% endif %}
-  </div>
-{% endmacro %}
+{% block main_class %} account-main auth-main{% endblock %}
 
 {% block content %}
-  <section class="registration-panel" aria-labelledby="registration-title">
+  <section class="account-card" aria-labelledby="registration-title">
     <h1 id="registration-title">Регистрация</h1>
     {% if unavailable %}
-      <p>Регистрация временно недоступна</p>
+      <p class="account-feedback">Регистрация временно недоступна</p>
     {% elif invalid_token %}
-      <p class="form-error" role="alert">Не удалось подтвердить отправку формы. Заполните ее заново</p>
-      <a class="secondary-button" href="{{ url_for('accounts.register') }}">К регистрации</a>
+      <div class="account-feedback">
+        <p class="form-error" role="alert">Не удалось подтвердить отправку формы. Заполните ее заново</p>
+        <a class="secondary-button" href="{{ url_for('accounts.register') }}">К регистрации</a>
+      </div>
     {% else %}
       {% set messages = get_flashed_messages(category_filter=["registration"]) %}
       {% if messages %}
-        <p role="status">{{ messages[0] }}</p>
-        <a class="secondary-button" href="{{ url_for('index') }}">На главную</a>
+        <div class="account-feedback">
+          <p role="status">{{ messages[0] }}</p>
+          <a class="primary-button" href="{{ url_for('auth.login') }}">Войти</a>
+        </div>
       {% else %}
-        <form class="registration-form" id="registration-form" method="post" action="{{ url_for('accounts.register') }}">
+        <form class="account-form" id="registration-form" method="post" action="{{ url_for('accounts.register') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           {{ field("login", "Логин", autocomplete="username", required=true,
             hint="От 3 до 32 символов. Латинские буквы, цифры, точка, дефис и подчеркивание. Начните с буквы или цифры") }}

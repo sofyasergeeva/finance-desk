@@ -7,30 +7,44 @@ from secrets import token_hex
 import click
 from flask import Flask, current_app, render_template
 from flask.cli import with_appcontext
+from sqlalchemy.exc import OperationalError
+from werkzeug.exceptions import ServiceUnavailable
 
 from accounts import accounts, create_admin
+from auth import auth
+from cabinet import cabinet
 from database import configure_database, create_tables
 
 SECRET_KEY_FILE = "secret_key"
+ERROR_PAGES = {
+    403: ("Доступ закрыт", "У вашей учетной записи нет доступа к этой странице"),
+    404: ("Страница не найдена", "Проверьте адрес или вернитесь на главную"),
+    413: ("Запрос слишком большой", "Сократите введенные данные и попробуйте снова"),
+    503: ("Сервис временно недоступен", "Попробуйте снова немного позже"),
+}
 
 
 def index():
-    """Возвращает HTML главной страницы"""
+    """Показывает главную страницу"""
     return render_template("index.html")
 
 
-def not_found(_error):
-    """Возвращает страницу ошибки и статус 404
+def render_http_error(error):
+    """Возвращает страницу ошибки и ее код HTTP"""
+    title, message = ERROR_PAGES[error.code]
+    return render_template("error.html", title=title, message=message), error.code
 
-    _error: Ошибка от Flask
-    """
-    return render_template("404.html"), 404
+
+def database_unavailable(error):
+    """Записывает ошибку базы в журнал и возвращает ответ 503"""
+    current_app.logger.error("База данных недоступна", exc_info=error)
+    return render_http_error(ServiceUnavailable())
 
 
 @click.command("init-db", help="Подготовить локальную базу и ключ Flask")
 @with_appcontext
 def init_db():
-    """Готовит таблицы SQLite и локальный ключ Flask"""
+    """Создает недостающие таблицы и ключ Flask"""
     create_tables()
     if not current_app.secret_key:
         directory = Path(current_app.instance_path)
@@ -46,15 +60,18 @@ def init_db():
 
 
 def create_app(config=None, *, instance_path=None):
-    """Возвращает приложение Flask с маршрутами и командами
+    """Создает приложение Flask
 
-    config: Настройки с приоритетом над окружением
-    instance_path: Абсолютный путь к локальным данным
+    config переопределяет настройки окружения
+    instance_path задает абсолютный путь к данным
     """
     app = Flask(__name__, instance_path=instance_path)
     app.config.from_mapping(
         DATABASE=Path(app.instance_path) / "printshop.sqlite3",
+        LOGIN_SESSION_LIFETIME=8 * 60 * 60,
+        MAX_CONTENT_LENGTH=16_384,
         SESSION_COOKIE_SAMESITE="Lax",
+        TRUSTED_HOSTS=["127.0.0.1", "localhost"],
     )
     app.config.from_prefixed_env()
     app.secret_key = getenv("FLASK_SECRET_KEY", app.secret_key)
@@ -66,8 +83,12 @@ def create_app(config=None, *, instance_path=None):
             app.secret_key = key_file.read_text(encoding="ascii").strip()
     configure_database(app)
     app.add_url_rule("/", view_func=index)
-    app.register_error_handler(404, not_found)
+    for status in ERROR_PAGES:
+        app.register_error_handler(status, render_http_error)
+    app.register_error_handler(OperationalError, database_unavailable)
     app.register_blueprint(accounts)
+    app.register_blueprint(auth)
+    app.register_blueprint(cabinet)
     app.cli.add_command(init_db)
     app.cli.add_command(create_admin)
     return app
