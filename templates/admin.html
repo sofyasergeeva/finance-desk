@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Сотрудники · ОКЭИ ПЕЧАТЬ{% endblock %}
+{% block main_class %} account-main admin-main{% endblock %}
+
+{# Показывает состояние доступа сотрудника на момент now #}
+{% macro staff_status(worker, now) %}
+  {% set status = {"active": "Активен", "pending": "Ожидает активации", "disabled": "Доступ отключен"} %}
+  <span class="staff-status" data-state="{{ worker.access_state }}">
+    {% if worker.access_state == "pending" and worker.temporary_password_expires_at <= now %}
+      Срок пароля истек
+    {% else %}
+      {{ status[worker.access_state] }}
+    {% endif %}
+  </span>
+{% endmacro %}
+
+{% block content %}
+  <div class="admin-content">
+    <h1>Администратор</h1>
+    <nav class="admin-nav" aria-label="Разделы кабинета">
+      <a href="{{ url_for('cabinet.admin') }}" aria-current="{{ 'page' if request.endpoint == 'cabinet.admin' else 'location' }}">Сотрудники</a>
+    </nav>
+    {% block admin_content %}{% endblock %}
+  </div>
+{% endblock %}

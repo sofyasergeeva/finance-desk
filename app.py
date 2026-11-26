@@ -8,7 +8,7 @@ import click
 from flask import Flask, current_app, render_template
 from flask.cli import with_appcontext
 from sqlalchemy.exc import OperationalError
-from werkzeug.exceptions import ServiceUnavailable
+from werkzeug.exceptions import SecurityError, ServiceUnavailable
 
 from accounts import accounts, create_admin
 from auth import auth
@@ -17,9 +17,12 @@ from database import configure_database, create_tables
 
 SECRET_KEY_FILE = "secret_key"
 ERROR_PAGES = {
+    400: ("Запрос не выполнен", "Обновите страницу и попробуйте снова"),
     403: ("Доступ закрыт", "У вашей учетной записи нет доступа к этой странице"),
     404: ("Страница не найдена", "Проверьте адрес или вернитесь на главную"),
+    409: ("Доступ уже изменен", "Откройте карточку сотрудника заново"),
     413: ("Запрос слишком большой", "Сократите введенные данные и попробуйте снова"),
+    429: ("Слишком много попыток", "Подождите несколько минут и попробуйте снова"),
     503: ("Сервис временно недоступен", "Попробуйте снова немного позже"),
 }
 
@@ -31,8 +34,12 @@ def index():
 
 def render_http_error(error):
     """Возвращает страницу ошибки и ее код HTTP"""
+    if isinstance(error, SecurityError):
+        return "Недопустимый адрес сайта", 400
     title, message = ERROR_PAGES[error.code]
-    return render_template("error.html", title=title, message=message), error.code
+    response = error.get_response()
+    response.set_data(render_template("error.html", title=title, message=message))
+    return response
 
 
 def database_unavailable(error):
@@ -44,7 +51,7 @@ def database_unavailable(error):
 @click.command("init-db", help="Подготовить локальную базу и ключ Flask")
 @with_appcontext
 def init_db():
-    """Создает недостающие таблицы и ключ Flask"""
+    """Обновляет схему базы и создает ключ Flask при первом запуске"""
     create_tables()
     if not current_app.secret_key:
         directory = Path(current_app.instance_path)

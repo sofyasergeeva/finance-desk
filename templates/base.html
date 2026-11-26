@@ -4,6 +4,13 @@
     <use href="{{ url_for('static', filename='images/lucide.svg') }}#{{ name }}"></use>
   </svg>
 {%- endmacro %}
+{# Показывает ссылку, back добавляет стрелку, icon_only скрывает текст #}
+{% macro nav_link(href, label, back=false, icon_only=false) -%}
+  <a class="nav-link" href="{{ href }}"{% if icon_only %} aria-label="{{ label }}"{% endif %}>
+    {%- if back or icon_only %}{{ icon('chevron-down') }}{% endif %}
+    {%- if not icon_only %}{{ label }}{% endif -%}
+  </a>
+{%- endmacro %}
 <!doctype html>
 <html lang="ru">
   <head>
@@ -96,6 +103,7 @@
                 <div class="header-panel account-menu-panel">
                   <p>{{ g.user.login }}</p>
                   <a class="secondary-button" href="{{ g.cabinet_url }}">Открыть кабинет</a>
+                  <a class="secondary-button" href="{{ url_for('accounts.password') }}">Сменить пароль</a>
                   <form method="post" action="{{ url_for('auth.logout') }}">
                     <input type="hidden" name="csrf_token" value="{{ g.logout_csrf_token }}">
                     <button class="secondary-button" type="submit">Выйти</button>

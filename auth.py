@@ -18,14 +18,21 @@ from flask import (
     session,
     url_for,
 )
-from sqlalchemy import delete, select
+from sqlalchemy import delete, insert, literal, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from werkzeug.exceptions import SecurityError, TooManyRequests
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import ADMIN, CUSTOMER, WORKER, LoginSession, User, open_session
+from database import (
+    ACTIVE, ADMIN, CUSTOMER, WORKER, LoginSession, PasswordAttempt, User, open_session,
+)
 
 auth = Blueprint("auth", __name__)
 LOGIN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{2,31}")
 PASSWORD_MAX_LENGTH = 128
+PASSWORD_ATTEMPT_WINDOW = 5 * 60
+PASSWORD_ATTEMPT_LIMIT = 8
+PASSWORD_ADDRESS_LIMIT = 30
 AUTH_CSRF_KEY = "auth_csrf_token"
 CABINET_ENDPOINTS = {
     CUSTOMER: "cabinet.customer",
@@ -35,9 +42,9 @@ CABINET_ENDPOINTS = {
 DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(32))
 
 
-def _token_digest(token):
-    """Возвращает хеш токена сеанса"""
-    return sha256(token.encode()).hexdigest()
+def _digest(value):
+    """Возвращает хеш переданной строки"""
+    return sha256(value.encode()).hexdigest()
 
 
 def csrf_token(key):
@@ -56,46 +63,112 @@ def valid_csrf_token(key):
     )
 
 
-def start_session(login, password):
+def reserve_password_attempt(login):
+    """Учитывает попытку по адресу и логину и возвращает запись для логина"""
+    now = int(time())
+    expires_at = now + PASSWORD_ATTEMPT_WINDOW
+    checks = [
+        ("address", request.remote_addr or "", PASSWORD_ADDRESS_LIMIT),
+    ]
+    if LOGIN_PATTERN.fullmatch(login):
+        checks.append(("login", login.lower(), PASSWORD_ATTEMPT_LIMIT))
+
+    retry_after = None
+    reservation = None
+    with open_session() as db, db.begin():
+        db.execute(delete(PasswordAttempt).where(PasswordAttempt.expires_at <= now))
+        for kind, value, limit in checks:
+            key = _digest(f"{request.endpoint}:{kind}:{value}")
+            attempt = sqlite_insert(PasswordAttempt).values(
+                key=key, count=1, expires_at=expires_at
+            )
+            attempt = attempt.on_conflict_do_update(
+                index_elements=[PasswordAttempt.key],
+                set_={"count": PasswordAttempt.count + 1},
+                where=PasswordAttempt.count < limit,
+            ).returning(PasswordAttempt.expires_at)
+            window_end = db.scalar(attempt)
+            if window_end is None:
+                retry_after = db.get(PasswordAttempt, key).expires_at - now
+                break
+            if kind == "login":
+                reservation = key, window_end
+    if retry_after is not None:
+        raise TooManyRequests(retry_after=retry_after)
+    return reservation
+
+
+def release_password_attempt(db, reservation):
+    """Убирает успешную попытку из счетчика логина за тот же период"""
+    key, window_end = reservation
+    db.execute(
+        update(PasswordAttempt)
+        .where(PasswordAttempt.key == key, PasswordAttempt.expires_at == window_end)
+        .values(count=PasswordAttempt.count - 1)
+    )
+
+
+def password_matches(password, password_hash):
+    """Сверяет пароль с хешем, а для неизвестного логина использует запасной хеш"""
+    if not 0 < len(password) <= PASSWORD_MAX_LENGTH:
+        return False
+    matches = check_password_hash(password_hash or DUMMY_PASSWORD_HASH, password)
+    return matches and password_hash is not None
+
+
+def start_session(login, password, reservation):
     """Открывает сеанс по логину и паролю
 
     Возвращает токен и роль при входе или None при отказе
     """
-    if not LOGIN_PATTERN.fullmatch(login) or not 0 < len(password) <= PASSWORD_MAX_LENGTH:
+    if not LOGIN_PATTERN.fullmatch(login):
         return None
 
     with open_session() as db, db.begin():
-        user = db.scalar(select(User).where(User.login == login.lower()))
-        password_hash = user.password_hash if user else DUMMY_PASSWORD_HASH
-        if not check_password_hash(password_hash, password) or not user:
+        user = db.scalar(
+            select(User).where(User.login == login.lower(), User.access_state == ACTIVE)
+        )
+        if not password_matches(password, user.password_hash if user else None):
             return None
         if user.role not in CABINET_ENDPOINTS:
             return None
 
         now = int(time())
         token = secrets.token_urlsafe(32)
-        db.execute(delete(LoginSession).where(LoginSession.expires_at <= now))
-        db.add(
-            LoginSession(
-                token_hash=_token_digest(token),
-                user_id=user.id,
-                expires_at=now + current_app.config["LOGIN_SESSION_LIFETIME"],
+        expires_at = now + current_app.config["LOGIN_SESSION_LIFETIME"]
+        session_values = select(literal(_digest(token)), User.id, literal(expires_at)).where(
+            User.id == user.id,
+            User.login == user.login,
+            User.role == user.role,
+            User.access_state == ACTIVE,
+            User.password_hash == user.password_hash,
+        )
+        result = db.execute(
+            insert(LoginSession.__table__).from_select(
+                ["token_hash", "user_id", "expires_at"], session_values
             )
         )
+        if result.rowcount != 1:
+            return None
+        release_password_attempt(db, reservation)
+        db.execute(delete(LoginSession).where(LoginSession.expires_at <= now))
         return token, user.role
 
 
 def resolve_session(token):
     """Находит пользователя по токену и удаляет просроченный сеанс"""
-    token_hash = _token_digest(token)
+    token_hash = _digest(token)
     now = int(time())
     with open_session() as db:
         record = db.execute(
-            select(User.id, User.login, User.role, LoginSession.expires_at)
+            select(User.id, User.login, User.role, User.access_state, LoginSession.expires_at)
             .join(LoginSession, LoginSession.user_id == User.id)
             .where(LoginSession.token_hash == token_hash)
         ).one_or_none()
-        if record and record.expires_at > now and record.role in CABINET_ENDPOINTS:
+        if (
+            record and record.expires_at > now and record.access_state == ACTIVE
+            and record.role in CABINET_ENDPOINTS
+        ):
             return record
         if record and record.expires_at <= now:
             db.execute(delete(LoginSession).where(LoginSession.token_hash == token_hash))
@@ -106,14 +179,19 @@ def resolve_session(token):
 def revoke_session(token):
     """Удаляет сеанс по токену"""
     with open_session() as db, db.begin():
-        db.execute(delete(LoginSession).where(LoginSession.token_hash == _token_digest(token)))
+        db.execute(delete(LoginSession).where(LoginSession.token_hash == _digest(token)))
+
+
+def revoke_user_sessions(db, user_id):
+    """Удаляет все сеансы пользователя по его ID в текущей транзакции"""
+    db.execute(delete(LoginSession).where(LoginSession.user_id == user_id))
 
 
 @auth.before_app_request
 def load_user():
     """Загружает пользователя для текущего запроса"""
     g.user = None
-    if request.endpoint == "static":
+    if request.endpoint == "static" or isinstance(request.routing_exception, SecurityError):
         return
 
     token = session.get("login_token")
@@ -167,7 +245,8 @@ def login():
             status = 400
         else:
             password = request.form.get("password", "")
-            authenticated = start_session(login_value, password)
+            reservation = reserve_password_attempt(login_value)
+            authenticated = start_session(login_value, password, reservation)
             if authenticated:
                 token, role = authenticated
                 session.clear()

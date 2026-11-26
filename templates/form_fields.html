@@ -15,3 +15,15 @@
     {% if hint %}<p class="form-hint" id="{{ name }}-hint">{{ hint }}</p>{% endif %}
   </div>
 {% endmacro %}
+
+{# Возвращает поле логина с подсказкой при show_hint #}
+{% macro login_field(show_hint=false) %}
+  {% set hint = "От 3 до 32 символов. Латинские буквы, цифры, точка, дефис и подчеркивание. Начните с буквы или цифры" %}
+  {{ field("login", "Логин", autocomplete="username", required=true, hint=hint if show_hint else none) }}
+{% endmacro %}
+
+{# Показывает новый пароль и его повтор с общей подсказкой #}
+{% macro new_password_fields(hint, label="Новый пароль") %}
+  {{ field("password", label, "password", "new-password", required=true, hint=hint) }}
+  {{ field("password_repeat", "Повторите пароль", "password", "new-password", required=true) }}
+{% endmacro %}

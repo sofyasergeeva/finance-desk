@@ -3,12 +3,18 @@
 from pathlib import Path
 
 from flask import current_app
-from sqlalchemy import URL, CheckConstraint, ForeignKey, String, create_engine, event
+from sqlalchemy import URL, CheckConstraint, ForeignKey, String, create_engine, event, inspect
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 CUSTOMER = "customer"
 WORKER = "worker"
 ADMIN = "admin"
+ACTIVE = "active"
+PENDING = "pending"
+DISABLED = "disabled"
+
+ACCESS_STATES = "access_state IN ('active', 'pending', 'disabled')"
+TEMPORARY_EXPIRY = "(access_state = 'pending') = (temporary_password_expires_at IS NOT NULL)"
 
 
 class Base(DeclarativeBase):
@@ -16,13 +22,15 @@ class Base(DeclarativeBase):
 
 
 class User(Base):
-    """Учетная запись с ролью и данными заказчика"""
+    """Хранит учетную запись, роль и состояние доступа"""
 
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint(
             "role IN ('customer', 'worker', 'admin')", name="user_role"
         ),
+        CheckConstraint(ACCESS_STATES, name="user_access_state"),
+        CheckConstraint(TEMPORARY_EXPIRY, name="user_temporary_expiry"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -32,6 +40,10 @@ class User(Base):
     customer_category: Mapped[str | None] = mapped_column(String(16))
     study_group: Mapped[str | None] = mapped_column(String(32))
     category_details: Mapped[str | None] = mapped_column(String(120))
+    name: Mapped[str | None] = mapped_column(String(100))
+    access_state: Mapped[str] = mapped_column(String(16), server_default=ACTIVE)
+    access_version: Mapped[int] = mapped_column(server_default="0")
+    temporary_password_expires_at: Mapped[int | None]
 
 
 class LoginSession(Base):
@@ -43,6 +55,16 @@ class LoginSession(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
+    expires_at: Mapped[int] = mapped_column(index=True)
+
+
+class PasswordAttempt(Base):
+    """Хранит число попыток и срок ограничения"""
+
+    __tablename__ = "password_attempts"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    count: Mapped[int]
     expires_at: Mapped[int] = mapped_column(index=True)
 
 
@@ -65,7 +87,20 @@ def open_session():
 
 
 def create_tables():
-    """Создает недостающие таблицы"""
+    """Создает таблицы и добавляет поля доступа в существующую базу"""
     directory = Path(current_app.config["DATABASE"]).parent
     directory.mkdir(parents=True, exist_ok=True)
-    Base.metadata.create_all(current_app.extensions["database"])
+    fields = {
+        "name": "VARCHAR(100)",
+        "access_state": f"VARCHAR(16) NOT NULL DEFAULT '{ACTIVE}' CHECK ({ACCESS_STATES})",
+        "access_version": "INTEGER NOT NULL DEFAULT 0",
+        "temporary_password_expires_at": f"INTEGER CHECK ({TEMPORARY_EXPIRY})",
+    }
+    with current_app.extensions["database"].connect() as connection:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        Base.metadata.create_all(connection)
+        columns = {column["name"] for column in inspect(connection).get_columns("users")}
+        for name, definition in fields.items():
+            if name not in columns:
+                connection.exec_driver_sql(f"ALTER TABLE users ADD COLUMN {name} {definition}")
+        connection.commit()

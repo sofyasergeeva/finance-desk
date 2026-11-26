@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "form_fields.html" import field with context %}
+{% from "form_fields.html" import field, login_field with context %}
 {% block title %}Вход в аккаунт · ОКЭИ ПЕЧАТЬ{% endblock %}
 {% block main_class %} account-main auth-main{% endblock %}
 
@@ -12,10 +12,11 @@
     {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
     <form class="account-form" method="post" action="{{ url_for('auth.login') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      {{ field("login", "Логин", autocomplete="username", required=true) }}
+      {{ login_field() }}
       {{ field("password", "Пароль", "password", "current-password", required=true) }}
       <button class="primary-button" type="submit">Войти</button>
     </form>
-    <p class="account-prompt">Нет аккаунта? <a href="{{ url_for('accounts.register') }}">Зарегистрируйтесь</a></p>
+    <p class="account-prompt">Нет аккаунта? {{ nav_link(url_for('accounts.register'), "Зарегистрируйтесь") }}</p>
+    <p class="account-prompt">{{ nav_link(url_for('accounts.activate'), "Вход с временным паролем") }}</p>
   </section>
 {% endblock %}

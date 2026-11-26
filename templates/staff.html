@@ -1,0 +1,23 @@
+{% extends "admin.html" %}
+
+{% block admin_content %}
+  <div class="staff-heading">
+    <h2>Сотрудники</h2>
+    <a class="primary-button" href="{{ url_for('cabinet.staff_form') }}">Добавить сотрудника</a>
+  </div>
+  {% if staff %}
+    <ul class="staff-list" role="list">
+      {% for worker in staff %}
+        <li>
+          <a class="staff-row" href="{{ url_for('cabinet.staff_form', user_id=worker.id) }}">
+            <strong>{{ worker.name or worker.login }}</strong>
+            {% if worker.name %}<span class="staff-login">{{ worker.login }}</span>{% endif %}
+            {{ staff_status(worker, now) }}
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="staff-empty">Сотрудников пока нет</p>
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,50 @@
+{% extends "admin.html" %}
+{% from "form_fields.html" import field, login_field with context %}
+{% set title = "Данные сотрудника" if worker else "Добавление сотрудника" %}
+{% block title %}{{ title }} · ОКЭИ ПЕЧАТЬ{% endblock %}
+
+{# Показывает форму подтверждения с подсказкой и кнопкой #}
+{% macro access_action(action, label, hint, button) %}
+  <details class="staff-action">
+    <summary>{{ label }} {{ icon('chevron-down') }}</summary>
+    <p class="form-hint">{{ hint }}</p>
+    <form method="post" action="{{ url_for('cabinet.staff_access', user_id=worker.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="access_version" value="{{ worker.access_version }}">
+      <button class="secondary-button" type="submit" name="action" value="{{ action }}">{{ button }}</button>
+    </form>
+  </details>
+{% endmacro %}
+
+{% block admin_content %}
+  {{ nav_link(url_for('cabinet.admin'), "К списку сотрудников", icon_only=true) }}
+  <div class="staff-layout{% if worker %} staff-editor{% endif %}">
+    <section{% if not worker %} class="staff-card"{% endif %} aria-labelledby="staff-form-title">
+      <h2 id="staff-form-title">{{ title }}</h2>
+      {% for message in get_flashed_messages(category_filter=["staff"]) %}
+        <p role="status">{{ message }}</p>
+      {% endfor %}
+      <form class="account-form" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {{ field("name", "Имя", required=true) }}
+        {{ login_field(show_hint=true) }}
+        <button class="primary-button" type="submit">{{ "Сохранить" if worker else "Добавить сотрудника" }}</button>
+      </form>
+    </section>
+    {% if worker %}
+      <section class="staff-access" aria-labelledby="staff-access-title">
+        <h2 id="staff-access-title">Доступ</h2>
+        {{ staff_status(worker, now) }}
+        {% set issue_label = {"active": "Сбросить доступ", "pending": "Выдать новый временный пароль",
+          "disabled": "Вернуть доступ"}[worker.access_state] %}
+        {{ access_action("issue", issue_label,
+          "Новый временный пароль заменит прежний. Все текущие сеансы сотрудника завершатся",
+          "Выдать временный пароль") }}
+        {% if worker.access_state != "disabled" %}
+          {{ access_action("disable", "Отключить доступ",
+            "Все сеансы сотрудника завершатся. Учетная запись сохранится", "Подтвердить отключение") }}
+        {% endif %}
+      </section>
+    {% endif %}
+  </div>
+{% endblock %}

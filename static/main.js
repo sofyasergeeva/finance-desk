@@ -205,5 +205,6 @@ if (registrationForm) {
   window.addEventListener("pageshow", updateCategoryFields);
   updateCategoryFields();
   uppercaseStudyGroup();
-  registrationForm.querySelector('[aria-invalid="true"]')?.focus();
 }
+
+document.querySelector('main .account-form [aria-invalid="true"]')?.focus();

@@ -1,12 +1,16 @@
-"""Регистрация заказчика и создание администратора"""
+"""Учетные записи и смена пароля"""
 
+import secrets
 from sqlite3 import SQLITE_CONSTRAINT_UNIQUE
+from time import time
 
 import click
 from flask import (
     Blueprint,
+    abort,
     current_app,
     flash,
+    g,
     redirect,
     render_template,
     request,
@@ -14,11 +18,22 @@ from flask import (
     url_for,
 )
 from flask.cli import with_appcontext
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash
 
-from auth import LOGIN_PATTERN, PASSWORD_MAX_LENGTH, csrf_token, valid_csrf_token
-from database import ADMIN, CUSTOMER, User, open_session
+from auth import (
+    AUTH_CSRF_KEY,
+    LOGIN_PATTERN,
+    PASSWORD_MAX_LENGTH,
+    csrf_token,
+    password_matches,
+    release_password_attempt,
+    reserve_password_attempt,
+    revoke_user_sessions,
+    valid_csrf_token,
+)
+from database import ACTIVE, ADMIN, CUSTOMER, DISABLED, PENDING, WORKER, User, open_session
 
 accounts = Blueprint("accounts", __name__)
 
@@ -28,40 +43,219 @@ CUSTOMER_CATEGORIES = {
     "staff": "Сотрудник ОКЭИ",
     "other": "Другое",
 }
-PASSWORD_MIN_LENGTH = 15
+PASSWORD_MIN_LENGTH = 12
+TEMPORARY_PASSWORD_LIFETIME = 24 * 60 * 60
 REGISTRATION_CSRF_KEY = "registration_token"
+PASSWORD_HINT = f"От {PASSWORD_MIN_LENGTH} до {PASSWORD_MAX_LENGTH} символов"
 
 
-def validate_credentials(login, password):
-    """Возвращает ошибки логина и пароля по полям
-
-    Логин передается без пробелов по краям
-    """
-    errors = {}
+def login_error(login):
+    """Возвращает сообщение, если формат логина неверен"""
     if not LOGIN_PATTERN.fullmatch(login):
-        errors["login"] = "Введите логин в указанном формате"
+        return "Введите логин в указанном формате"
+    return None
+
+
+def password_errors(password, repeat=None):
+    """Проверяет длину пароля и повтор, если он передан"""
+    errors = {}
     if not PASSWORD_MIN_LENGTH <= len(password) <= PASSWORD_MAX_LENGTH:
         errors["password"] = (
             f"Введите от {PASSWORD_MIN_LENGTH} "
             f"до {PASSWORD_MAX_LENGTH} символов"
         )
+    if repeat == "":
+        errors["password_repeat"] = "Повторите пароль"
+    elif repeat is not None and repeat != password:
+        errors["password_repeat"] = "Пароли не совпадают"
     return errors
 
 
-def save_account(user, password):
-    """Сохраняет учетную запись с хешем проверенного пароля
+def validate_credentials(login, password, password_repeat=None):
+    """Возвращает ошибки формата логина, пароля и его повтора"""
+    errors = password_errors(password, password_repeat)
+    if error := login_error(login):
+        errors["login"] = error
+    return errors
 
-    Возвращает True при сохранении или False, если логин занят
-    """
-    user.password_hash = generate_password_hash(password)
+
+def commit_account(db):
+    """Сохраняет изменения или возвращает False, если логин занят"""
     try:
-        with open_session() as db, db.begin():
-            db.add(user)
+        db.commit()
     except IntegrityError as error:
         if error.orig.sqlite_errorcode != SQLITE_CONSTRAINT_UNIQUE:
             raise
+        db.rollback()
         return False
     return True
+
+
+def save_account(user, password):
+    """Сохраняет новую учетную запись с хешем проверенного пароля"""
+    user.password_hash = generate_password_hash(password)
+    with open_session() as db:
+        db.add(user)
+        return commit_account(db)
+
+
+def _temporary_password():
+    """Возвращает временный пароль и данные для его сохранения"""
+    password = secrets.token_urlsafe(24)
+    return password, {
+        "password_hash": generate_password_hash(password),
+        "access_state": PENDING,
+        "temporary_password_expires_at": int(time()) + TEMPORARY_PASSWORD_LIFETIME,
+    }
+
+
+def find_worker(db, user_id):
+    """Возвращает сотрудника по ID или None, если его нет"""
+    if not 1 <= user_id <= 2**63 - 1:
+        return None
+    return db.scalar(select(User).where(User.id == user_id, User.role == WORKER))
+
+
+def save_worker(db, worker, name, login):
+    """Сохраняет имя и логин сотрудника и выдает пароль при создании
+
+    Возвращает ID и временный пароль или None, если логин занят
+    """
+    password = None
+    login = login.lower()
+    if worker is None:
+        password, access = _temporary_password()
+        worker = User(role=WORKER, **access)
+        db.add(worker)
+    elif worker.login != login:
+        worker.access_version = User.access_version + 1
+    worker.name = name
+    worker.login = login
+    return (worker.id, password) if commit_account(db) else None
+
+
+def change_worker_access(db, worker, *, issue):
+    """Выдает или отключает доступ сотрудника и отзывает его сеансы
+
+    Возвращает логин и временный пароль или None при устаревшей версии
+    """
+    if issue:
+        password, values = _temporary_password()
+    else:
+        password = None
+        values = {"access_state": DISABLED, "temporary_password_expires_at": None}
+    login = db.scalar(
+        update(User)
+        .where(
+            User.id == worker.id,
+            User.role == WORKER,
+            User.access_version == worker.access_version,
+        )
+        .values(**values, access_version=User.access_version + 1)
+        .returning(User.login)
+    )
+    if login is None:
+        return None
+    revoke_user_sessions(db, worker.id)
+    db.commit()
+    return login, password
+
+
+def replace_password(login, current_password, new_password, reservation, *, activation, user_id):
+    """Меняет пароль после проверки прежнего и завершает все сеансы
+
+    Для активации ищет сотрудника по логину, для смены пароля проверяет ID
+    При успехе вычитает попытку из счетчика reservation
+    """
+    with open_session() as db, db.begin():
+        query = select(User).where(User.login == login.lower())
+        if activation:
+            query = query.where(
+                User.role == WORKER,
+                User.access_state == PENDING,
+                User.temporary_password_expires_at > int(time()),
+            )
+        else:
+            query = query.where(User.id == user_id, User.access_state == ACTIVE)
+        user = db.scalar(query)
+        if not password_matches(current_password, user.password_hash if user else None):
+            return False
+
+        password_hash = generate_password_hash(new_password)
+        change = (
+            update(User)
+            .where(
+                User.id == user.id,
+                User.login == user.login,
+                User.role == user.role,
+                User.access_state == user.access_state,
+                User.access_version == user.access_version,
+            )
+            .values(
+                password_hash=password_hash,
+                access_state=ACTIVE,
+                temporary_password_expires_at=None,
+                access_version=User.access_version + 1,
+            )
+        )
+        if activation:
+            change = change.where(User.temporary_password_expires_at > func.unixepoch())
+        if db.execute(change).rowcount != 1:
+            return False
+        revoke_user_sessions(db, user.id)
+        release_password_attempt(db, reservation)
+        return True
+
+
+@accounts.route("/activate", methods=["GET", "POST"], defaults={"activation": True}, endpoint="activate")
+@accounts.route("/password", methods=["GET", "POST"], defaults={"activation": False}, endpoint="password")
+def password_form(activation):
+    """Устанавливает первый пароль при activation или меняет текущий"""
+    if not current_app.secret_key:
+        abort(503)
+    if activation and g.user is not None:
+        return redirect(g.cabinet_url)
+    if not activation and g.user is None:
+        return redirect(url_for("auth.login"))
+
+    login = "" if activation else g.user.login
+    errors = {}
+    if request.method == "POST":
+        if not valid_csrf_token(AUTH_CSRF_KEY):
+            abort(400)
+        if activation:
+            login = request.form.get("login", "").strip()
+        current_password = request.form.get("current_password", "")
+        password = request.form.get("password", "")
+        errors = validate_credentials(login, password, request.form.get("password_repeat", ""))
+        if current_password and password == current_password:
+            errors.setdefault(
+                "password",
+                "Новый пароль должен отличаться от временного" if activation
+                else "Новый пароль должен отличаться от текущего",
+            )
+        if not errors:
+            reservation = reserve_password_attempt(login)
+            if replace_password(
+                login, current_password, password, reservation,
+                activation=activation, user_id=None if activation else g.user.id,
+            ):
+                session.clear()
+                flash("Пароль сохранен. Войдите с новым паролем", "auth")
+                return redirect(url_for("auth.login"), code=303)
+            errors["current_password"] = (
+                "Проверьте логин, временный пароль и срок его действия" if activation
+                else "Неверный текущий пароль"
+            )
+
+    return render_template(
+        "password.html",
+        activation=activation,
+        csrf_token=csrf_token(AUTH_CSRF_KEY),
+        fields={"login": login[:32]},
+        errors=errors,
+        password_hint=PASSWORD_HINT,
+    ), 422 if errors else 200
 
 
 @accounts.route("/register", methods=["GET", "POST"])
@@ -86,11 +280,7 @@ def register():
         group = None
         password = request.form.get("password", "")
         password_repeat = request.form.get("password_repeat", "")
-        errors = validate_credentials(fields["login"], password)
-        if not password_repeat:
-            errors["password_repeat"] = "Повторите пароль"
-        elif password != password_repeat:
-            errors["password_repeat"] = "Пароли не совпадают"
+        errors = validate_credentials(fields["login"], password, password_repeat)
         if category not in CUSTOMER_CATEGORIES:
             errors["customer_category"] = "Выберите категорию"
         elif category == "student":
@@ -126,6 +316,7 @@ def register():
         csrf_token=csrf_token(REGISTRATION_CSRF_KEY),
         fields=fields,
         errors=errors,
+        password_hint=PASSWORD_HINT,
     ), 422 if errors else 200
 
 

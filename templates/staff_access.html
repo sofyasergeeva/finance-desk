@@ -1,0 +1,15 @@
+{% extends "admin.html" %}
+{% block title %}Временный пароль · ОКЭИ ПЕЧАТЬ{% endblock %}
+
+{% block admin_content %}
+  {{ nav_link(url_for('cabinet.staff_form', user_id=user_id), "К данным сотрудника", icon_only=true) }}
+  <section class="staff-card" aria-labelledby="temporary-password-title">
+    <h2 id="temporary-password-title">Временный пароль</h2>
+    <dl class="staff-credentials">
+      <div><dt>Логин</dt><dd>{{ login }}</dd></div>
+      <div><dt>Пароль</dt><dd><code>{{ password }}</code></dd></div>
+    </dl>
+    <p class="form-hint">Передайте логин и пароль сотруднику лично или через защищенный канал. Пароль показан один раз и действует 24 часа</p>
+    <p class="form-hint">Для установки своего пароля сотрудник выбирает «Вход с временным паролем» на странице входа</p>
+  </section>
+{% endblock %}

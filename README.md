@@ -2,17 +2,17 @@
 
 Сайт типографии ОКЭИ для заказа печати документов и футболок с принтом
 
-Стек проекта включает Python, Flask, Jinja, SQLAlchemy, SQLite, HTML, CSS, JavaScript и Docker Compose
+Python, Flask, Jinja, SQLAlchemy, SQLite, HTML, CSS, JavaScript и Docker Compose
 
-Готовы главная страница, регистрация заказчиков, вход и выход, кабинеты заказчика, сотрудника и администратора
+Готовы главная страница, регистрация заказчиков, единый вход для трех ролей, выход, смена пароля и управление сотрудниками
 
-Следующий этап включает создание учетных записей сотрудников из кабинета администратора
+Следующий этап включает заказы и тарифы
 
 ## Запуск в Docker
 
 Docker Desktop и Compose 2.22.0 или новее. Команды для PowerShell из папки проекта
 
-Подготовка базы и ключа Flask при первом запуске или после добавления таблиц
+Подготовка или обновление базы
 
 ```powershell
 docker compose run --rm --build web python -m flask --app app init-db
@@ -32,13 +32,15 @@ docker compose up --build --watch
 docker compose exec web python -m flask --app app create-admin
 ```
 
+Временный пароль сотрудника действует 24 часа. Установка личного пароля доступна по ссылке «Вход с временным паролем». Смена пароля находится в меню кабинета
+
 Остановка с сохранением данных
 
 ```powershell
 docker compose down
 ```
 
-Запуск локальных тестов из папки `tests`
+Запуск тестов при наличии локальной папки `tests`
 
 ```powershell
 docker compose build web

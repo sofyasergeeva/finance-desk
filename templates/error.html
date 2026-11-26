@@ -4,6 +4,6 @@
   <section class="error-page">
     <h1>{{ title }}</h1>
     <p>{{ message }}</p>
-    <a class="primary-button" href="{{ url_for('index') }}">На главную</a>
+    {{ nav_link(url_for('index'), "На главную", back=true) }}
   </section>
 {% endblock %}

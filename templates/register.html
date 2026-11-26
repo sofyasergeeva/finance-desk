@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "form_fields.html" import field with context %}
+{% from "form_fields.html" import field, login_field, new_password_fields with context %}
 {% block title %}Регистрация · ОКЭИ ПЕЧАТЬ{% endblock %}
 {% block main_class %} account-main auth-main{% endblock %}
 
@@ -11,7 +11,7 @@
     {% elif invalid_token %}
       <div class="account-feedback">
         <p class="form-error" role="alert">Не удалось подтвердить отправку формы. Заполните ее заново</p>
-        <a class="secondary-button" href="{{ url_for('accounts.register') }}">К регистрации</a>
+        {{ nav_link(url_for('accounts.register'), "К регистрации", back=true) }}
       </div>
     {% else %}
       {% set messages = get_flashed_messages(category_filter=["registration"]) %}
@@ -23,8 +23,7 @@
       {% else %}
         <form class="account-form" id="registration-form" method="post" action="{{ url_for('accounts.register') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          {{ field("login", "Логин", autocomplete="username", required=true,
-            hint="От 3 до 32 символов. Латинские буквы, цифры, точка, дефис и подчеркивание. Начните с буквы или цифры") }}
+          {{ login_field(show_hint=true) }}
 
           <div class="form-field">
             <label for="customer_category">Категория</label>
@@ -42,8 +41,7 @@
 
           {{ field("study_group", "Учебная группа", required=true, category="student", placeholder="3ПК1") }}
           {{ field("category_details", "Уточните категорию (необязательно)", category="other") }}
-          {{ field("password", "Пароль", "password", "new-password", required=true, hint="От 15 до 128 символов") }}
-          {{ field("password_repeat", "Повторите пароль", "password", "new-password", required=true) }}
+          {{ new_password_fields(password_hint, "Пароль") }}
 
           <button class="primary-button" type="submit">Зарегистрироваться</button>
         </form>
