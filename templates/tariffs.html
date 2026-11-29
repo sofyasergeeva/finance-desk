@@ -1,0 +1,76 @@
+{% extends "admin.html" %}
+{% block title %}Тарифы · ОКЭИ ПЕЧАТЬ{% endblock %}
+
+{# Показывает цену позиции и ошибку для ее поля #}
+{% macro price_field(item, label=none) %}
+  {% set tariff = public_prices[item.code] %}
+  {% set current = tariff.price_kopecks|rubles %}
+  {% set value, original, version = drafts.get(item.code, (current, current, tariff.version)) %}
+  <div class="form-field tariff-field">
+    <input type="hidden" name="version_{{ item.code }}" value="{{ version }}">
+    <input type="hidden" name="original_{{ item.code }}" value="{{ original }}">
+    <input type="text" id="{{ item.code }}" name="{{ item.code }}" value="{{ value }}"
+      inputmode="decimal" autocomplete="off" maxlength="{{ price_input_length }}"
+      aria-label="{{ label or item.name }}, цена в рублях"
+      {% if tariff.price_kopecks is none %}placeholder="Не задана"{% endif %}
+      {% if item.code in errors %}aria-invalid="true" aria-describedby="{{ item.code }}-error"{% endif %}>
+    {% if item.code in errors %}<p class="form-error" id="{{ item.code }}-error">{{ errors[item.code] }}</p>{% endif %}
+  </div>
+{% endmacro %}
+
+{# Показывает группу услуг с полями цен #}
+{% macro service_group(title, items) %}
+  <section class="tariff-group" aria-label="{{ title }}">
+    <h2>{{ title }}</h2>
+    <ul role="list">
+      {% for item in items %}
+        <li class="tariff-row">
+          <label for="{{ item.code }}">{{ item.name }}{% if item.unit %}<small>{{ item.unit }}</small>{% endif %}</label>
+          {{ price_field(item) }}
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+{% endmacro %}
+
+{% block admin_content %}
+  <form class="account-form tariff-form" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if conflicts %}
+      <p class="form-error" role="alert">Некоторые цены уже изменились. Проверьте обновленные поля и сохраните снова</p>
+    {% elif errors %}
+      <p class="form-error" role="alert">Введите цены больше нуля. До {{ price_digits }} цифр в рублях и до двух знаков после запятой</p>
+    {% endif %}
+    <div class="tariff-groups">
+      <div class="tariff-column">
+        <section class="tariff-group print-tariffs" aria-labelledby="print-tariffs-title">
+          <h2 id="print-tariffs-title">Печать за сторону</h2>
+          <table aria-labelledby="print-tariffs-title">
+            <thead>
+              <tr><th scope="col">Услуга</th><th scope="col">A4</th><th scope="col">A3</th></tr>
+            </thead>
+            <tbody>
+              {% for a4, a3 in print_rows %}
+                <tr>
+                  <th scope="row">{{ a4.name }}</th>
+                  <td>{{ price_field(a4, a4.name ~ " A4") }}</td>
+                  <td>{{ price_field(a3, a3.name ~ " A3") }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </section>
+        {{ service_group(*print_addons) }}
+      </div>
+      <div class="tariff-column">
+        {% for group, items in side_groups %}{{ service_group(group, items) }}{% endfor %}
+      </div>
+    </div>
+    <div class="tariff-actions">
+      {% for message in get_flashed_messages(category_filter=["tariffs"]) %}
+        <p class="tariff-feedback" role="status">{{ message }}</p>
+      {% endfor %}
+      <button class="primary-button" type="submit">Сохранить цены</button>
+    </div>
+  </form>
+{% endblock %}

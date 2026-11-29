@@ -44,7 +44,33 @@
               </ul>
               <details class="price-details">
                 <summary>{{ icon('receipt-text') }} Прайс {{ icon('chevron-down') }}</summary>
-                <p>Стоимость печати зависит от формата, цветности, числа сторон, тиража и переплета. Стоимость футболок зависит от варианта печати и тиража. Актуальные цены уточняйте в типографии.</p>
+                {% if public_prices is not defined %}{% set public_prices = get_public_prices() %}{% endif %}
+                {% if public_prices is none %}
+                  <p class="form-hint">Прайс временно недоступен</p>
+                {% else %}
+                  <div class="price-list" role="region" aria-label="Цены на услуги" tabindex="0">
+                    <p class="form-hint">Онлайн-оформление печати и мерча в разработке</p>
+                    {% for group, items in tariff_groups %}
+                      <h2>{{ group }}</h2>
+                      <dl>
+                        {% for item in items %}
+                          {% set price = public_prices[item.code].price_kopecks %}
+                          <div>
+                            <dt>{{ item.name }}</dt>
+                            <dd>
+                              {% if price is none %}
+                                <span class="form-hint">Цена уточняется</span>
+                              {% else %}
+                                <span class="price-amount">{{ price|rubles }} ₽</span>
+                                {% if item.unit %}<small>{{ item.unit }}</small>{% endif %}
+                              {% endif %}
+                            </dd>
+                          </div>
+                        {% endfor %}
+                      </dl>
+                    {% endfor %}
+                  </div>
+                {% endif %}
               </details>
             </div>
           </details>

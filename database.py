@@ -1,4 +1,4 @@
-"""Настройка SQLite, учетные записи и сеансы"""
+"""Настройка SQLite и модели приложения"""
 
 from pathlib import Path
 
@@ -12,6 +12,7 @@ ADMIN = "admin"
 ACTIVE = "active"
 PENDING = "pending"
 DISABLED = "disabled"
+PRICE_RUBLE_DIGITS = 9
 
 ACCESS_STATES = "access_state IN ('active', 'pending', 'disabled')"
 TEMPORARY_EXPIRY = "(access_state = 'pending') = (temporary_password_expires_at IS NOT NULL)"
@@ -66,6 +67,24 @@ class PasswordAttempt(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     count: Mapped[int]
     expires_at: Mapped[int] = mapped_column(index=True)
+
+
+class Tariff(Base):
+    """Хранит цену услуги в копейках и версию цены"""
+
+    __tablename__ = "tariffs"
+    __table_args__ = (
+        CheckConstraint(
+            "price_kopecks IS NULL OR "
+            "(typeof(price_kopecks) = 'integer' AND "
+            f"price_kopecks BETWEEN 1 AND {10 ** (PRICE_RUBLE_DIGITS + 2) - 1})",
+            name="tariff_price",
+        ),
+    )
+
+    code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    price_kopecks: Mapped[int | None]
+    version: Mapped[int] = mapped_column(server_default="0")
 
 
 def enable_foreign_keys(connection, _record):

@@ -18,7 +18,14 @@
   <div class="admin-content">
     <h1>Администратор</h1>
     <nav class="admin-nav" aria-label="Разделы кабинета">
-      <a href="{{ url_for('cabinet.admin') }}" aria-current="{{ 'page' if request.endpoint == 'cabinet.admin' else 'location' }}">Сотрудники</a>
+      {% for label, endpoint, subpages in (
+        ('Сотрудники', 'cabinet.admin', ('cabinet.staff_form', 'cabinet.staff_access')),
+        ('Тарифы', 'cabinet.tariffs', ())
+      ) %}
+        <a href="{{ url_for(endpoint) }}"
+          {% if request.endpoint == endpoint %}aria-current="page"
+          {% elif request.endpoint in subpages %}aria-current="location"{% endif %}>{{ label }}</a>
+      {% endfor %}
     </nav>
     {% block admin_content %}{% endblock %}
   </div>

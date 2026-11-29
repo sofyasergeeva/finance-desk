@@ -87,7 +87,8 @@ button {
 
 .service-types,
 .order-steps,
-.staff-list {
+.staff-list,
+.tariff-group ul {
   padding: 0;
   list-style: none;
 }
@@ -252,7 +253,7 @@ dialog,
 }
 
 .services-panel {
-  width: min(348px, calc(100vw - 32px));
+  width: min(400px, calc(100vw - 32px));
   padding: 10px 14px;
 }
 
@@ -279,11 +280,28 @@ dialog,
 
 .price-details > summary .icon:last-child { margin-inline-start: auto; }
 
-.price-details p {
-  padding-bottom: 6px;
-  color: var(--muted);
+.price-list {
+  max-height: min(54dvh, 360px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 8px;
   font-size: 14px;
 }
+
+.price-list h2 { margin-top: 12px; color: var(--accent); font-size: 14px; }
+
+.price-list dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  padding-block: 4px;
+}
+
+.price-list dd { text-align: end; }
+.price-amount { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.price-list small { display: block; }
+.price-list small, .tariff-row small { color: var(--muted); }
 
 .hours-panel h2 {
   margin-bottom: 10px;
@@ -638,6 +656,7 @@ dialog::backdrop { background: #050a11bd; }
   text-align: center;
 }
 
+html:has(.admin-main) { scrollbar-gutter: stable; }
 .admin-main { --admin-pink: #ebc8e4; }
 
 .admin-content {
@@ -664,6 +683,65 @@ dialog::backdrop { background: #050a11bd; }
 }
 
 .admin-nav a[aria-current] { border-color: var(--accent); color: var(--accent); }
+
+.tariff-form {
+  --price-field-width: clamp(72px, 22vw, 108px);
+  width: 100%;
+}
+
+.tariff-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: clamp(20px, 3vw, 36px);
+}
+
+.tariff-column { display: grid; align-content: start; gap: 20px; }
+
+.tariff-group {
+  --tariff-accent: var(--admin-pink);
+  border-top: 1px solid color-mix(in srgb, var(--tariff-accent) 45%, var(--line));
+  padding-top: 10px;
+}
+
+.tariff-column > .tariff-group:first-child { border-top-color: transparent; }
+.tariff-group h2 { margin-bottom: 6px; color: var(--tariff-accent); font-size: 17px; }
+.print-tariffs { --tariff-accent: var(--accent); }
+.print-tariffs table { width: 100%; table-layout: fixed; border-spacing: 0; }
+.print-tariffs th { text-align: start; font-weight: 500; }
+.print-tariffs thead th { color: var(--muted); font-size: 14px; }
+.print-tariffs :is(th, td) { padding-block: 6px; }
+.print-tariffs :is(th, td):not(:first-child) { width: calc(var(--price-field-width) + 8px); padding-inline-start: 8px; text-align: end; }
+.print-tariffs thead th:not(:first-child) { padding-inline-end: 8px; }
+.print-tariffs tbody tr + tr > *, .tariff-row + .tariff-row { border-top: 1px solid var(--line); }
+
+.tariff-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--price-field-width);
+  align-items: center;
+  gap: 8px;
+  padding-block: 6px;
+}
+
+.tariff-row small { margin-inline-start: 6px; }
+.tariff-field { width: var(--price-field-width); margin-inline-start: auto; }
+.tariff-field input[type="text"] { padding-inline: 8px; text-align: end; font-variant-numeric: tabular-nums; scroll-margin-block-end: 82px; }
+.tariff-field input::placeholder { color: var(--muted); font-size: 13px; }
+.tariff-field .form-error { font-size: 13px; }
+
+.tariff-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding-block: 10px;
+  background: var(--background);
+}
+
+.tariff-actions .primary-button { width: auto; }
+.tariff-feedback { color: var(--success); }
 
 .staff-heading {
   display: flex;

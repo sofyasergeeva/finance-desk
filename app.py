@@ -14,6 +14,7 @@ from accounts import accounts, create_admin
 from auth import auth
 from cabinet import cabinet
 from database import configure_database, create_tables
+from tariffs import TARIFF_GROUPS, TARIFF_SPECS, format_price, read_tariffs, seed_tariffs
 
 SECRET_KEY_FILE = "secret_key"
 ERROR_PAGES = {
@@ -48,11 +49,21 @@ def database_unavailable(error):
     return render_http_error(ServiceUnavailable())
 
 
+def public_price_list():
+    """Возвращает цены для шапки или None, если прайс недоступен"""
+    try:
+        prices = read_tariffs()
+    except OperationalError:
+        return None
+    return prices if TARIFF_SPECS.keys() <= prices.keys() else None
+
+
 @click.command("init-db", help="Подготовить локальную базу и ключ Flask")
 @with_appcontext
 def init_db():
     """Обновляет схему базы и создает ключ Flask при первом запуске"""
     create_tables()
+    seed_tariffs()
     if not current_app.secret_key:
         directory = Path(current_app.instance_path)
         directory.mkdir(parents=True, exist_ok=True)
@@ -89,6 +100,9 @@ def create_app(config=None, *, instance_path=None):
         if key_file.is_file():
             app.secret_key = key_file.read_text(encoding="ascii").strip()
     configure_database(app)
+    app.add_template_global(public_price_list, "get_public_prices")
+    app.add_template_global(TARIFF_GROUPS, "tariff_groups")
+    app.add_template_filter(format_price, "rubles")
     app.add_url_rule("/", view_func=index)
     for status in ERROR_PAGES:
         app.register_error_handler(status, render_http_error)
