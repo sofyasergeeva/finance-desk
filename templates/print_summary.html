@@ -1,0 +1,30 @@
+{% if quote and quote.total is not none %}
+  <div class="print-total">
+    <span>Итого</span>
+    <strong>{{ quote.total | rubles }} ₽</strong>
+  </div>
+  <dl class="print-quantities">
+    <div><dt>Оплачиваемые стороны</dt><dd data-printed-sides>{{ quote.sides if quote.sides is defined else (quote.documents | sum(attribute='pages')) * quote.copies }}</dd></div>
+    <div><dt>Физические листы</dt><dd data-print-sheets>{{ quote.sheets }}</dd></div>
+  </dl>
+  <p class="form-hint">Цена печати зависит от числа сторон, цена брошюровки от листов в экземпляре</p>
+{% elif quote %}
+  <p class="form-error">Общий итог появится после исправления отмеченных документов</p>
+{% endif %}
+{% if quote and quote.documents %}
+  <details class="print-breakdown">
+    <summary>Как рассчитана цена</summary>
+    <dl>
+      {% for item in quote.documents %}
+        <div>
+          <dt>{{ item.name }} <small>Листов на экземпляр: {{ item.sheets // (item.copies | default(quote.copies)) }}</small></dt>
+          {% for line in item.lines %}
+            <dd><span>{{ line.label }}<small>{{ line.quantity }} {{ 'стор.' if loop.first else 'экз.' }} × {{ line.rate | rubles }} ₽</small></span><strong>{{ line.total | rubles }} ₽</strong></dd>
+          {% endfor %}
+        </div>
+      {% endfor %}
+    </dl>
+  </details>
+{% elif not quote %}
+  <p class="form-hint">Стоимость появится после выбора параметров</p>
+{% endif %}

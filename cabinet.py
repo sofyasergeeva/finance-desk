@@ -4,10 +4,12 @@ from time import time
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from accounts import change_worker_access, find_worker, login_error, save_worker
 from auth import AUTH_CSRF_KEY, csrf_token, require_role, valid_csrf_token
-from database import ADMIN, CUSTOMER, PRICE_RUBLE_DIGITS, WORKER, User, open_session
+from database import ADMIN, CUSTOMER, PRICE_RUBLE_DIGITS, WORKER, Order, User, open_session
+from print_orders import owned_print_orders
 from tariffs import (
     IN_PERSON, MERCH, PRICE_INPUT_LENGTH, PRINT_ADDONS, PRINT_ROWS, TARIFF_SPECS,
     parse_price, read_tariffs, save_prices,
@@ -19,8 +21,13 @@ cabinet = Blueprint("cabinet", __name__, url_prefix="/cabinet")
 @cabinet.get("/customer")
 @require_role(CUSTOMER)
 def customer():
-    """Показывает кабинет заказчика"""
-    return render_template("cabinet.html", title="Кабинет заказчика")
+    """Показывает заказы и черновик заказчика"""
+    with open_session() as db:
+        orders = db.scalars(owned_print_orders().options(selectinload(Order.documents)).order_by(Order.id.desc())).all()
+        return render_template(
+            "customer.html", draft=next((order for order in orders if order.status == "draft"), None),
+            orders=[order for order in orders if order.status != "draft"], csrf_token=csrf_token(AUTH_CSRF_KEY),
+        )
 
 
 @cabinet.get("/worker")

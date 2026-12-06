@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.exc import OperationalError
 
 from database import PRICE_RUBLE_DIGITS, Tariff, open_session
 
@@ -64,10 +65,22 @@ def seed_tariffs():
         db.execute(insert(Tariff.__table__).values(rows).on_conflict_do_nothing())
 
 
-def read_tariffs():
-    """Возвращает действующие цены по кодам позиций"""
-    with open_session() as db:
-        return {row.code: row for row in db.scalars(select(Tariff))}
+def read_tariffs(db=None):
+    """Возвращает цены по кодам, db задает текущую транзакцию"""
+    if db is None:
+        with open_session() as session:
+            return read_tariffs(session)
+    return {row.code: row for row in db.scalars(select(Tariff))}
+
+
+def public_price_list(prices=None):
+    """Возвращает полный прайс для шапки из переданных цен или базы"""
+    if prices is None:
+        try:
+            prices = read_tariffs()
+        except OperationalError:
+            return None
+    return prices if TARIFF_SPECS.keys() <= prices.keys() else None
 
 
 def parse_price(value):

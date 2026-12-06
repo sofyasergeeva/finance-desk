@@ -22,6 +22,7 @@
     <link rel="icon" href="{{ url_for('static', filename='images/logo.svg') }}" type="image/svg+xml">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script src="{{ url_for('static', filename='main.js') }}" defer></script>
+    {% block scripts %}{% endblock %}
   </head>
   <body>
     <a class="skip-link" href="#main">К содержимому</a>
@@ -49,7 +50,7 @@
                   <p class="form-hint">Прайс временно недоступен</p>
                 {% else %}
                   <div class="price-list" role="region" aria-label="Цены на услуги" tabindex="0">
-                    <p class="form-hint">Онлайн-оформление печати и мерча в разработке</p>
+                    <p class="form-hint">Печать PDF доступна в кабинете заказчика</p>
                     {% for group, items in tariff_groups %}
                       <h2>{{ group }}</h2>
                       <dl>

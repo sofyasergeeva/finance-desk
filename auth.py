@@ -161,7 +161,7 @@ def resolve_session(token):
     now = int(time())
     with open_session() as db:
         record = db.execute(
-            select(User.id, User.login, User.role, User.access_state, LoginSession.expires_at)
+            select(User.id, User.login, User.role, User.access_state, User.study_group, LoginSession.expires_at)
             .join(LoginSession, LoginSession.user_id == User.id)
             .where(LoginSession.token_hash == token_hash)
         ).one_or_none()
@@ -284,7 +284,8 @@ def logout():
 
 @auth.after_app_request
 def protect_page_response(response):
-    """Добавляет к ответу запрет на кеширование и встраивание страницы"""
+    """Добавляет заголовки защиты страниц и файлов"""
+    response.headers["X-Content-Type-Options"] = "nosniff"
     if request.endpoint != "static":
         response.cache_control.no_store = True
         response.headers["X-Frame-Options"] = "DENY"

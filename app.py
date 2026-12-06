@@ -14,7 +14,8 @@ from accounts import accounts, create_admin
 from auth import auth
 from cabinet import cabinet
 from database import configure_database, create_tables
-from tariffs import TARIFF_GROUPS, TARIFF_SPECS, format_price, read_tariffs, seed_tariffs
+from print_orders import clean_print_files, printing
+from tariffs import TARIFF_GROUPS, format_price, public_price_list, seed_tariffs
 
 SECRET_KEY_FILE = "secret_key"
 ERROR_PAGES = {
@@ -47,15 +48,6 @@ def database_unavailable(error):
     """Записывает ошибку базы в журнал и возвращает ответ 503"""
     current_app.logger.error("База данных недоступна", exc_info=error)
     return render_http_error(ServiceUnavailable())
-
-
-def public_price_list():
-    """Возвращает цены для шапки или None, если прайс недоступен"""
-    try:
-        prices = read_tariffs()
-    except OperationalError:
-        return None
-    return prices if TARIFF_SPECS.keys() <= prices.keys() else None
 
 
 @click.command("init-db", help="Подготовить локальную базу и ключ Flask")
@@ -110,6 +102,8 @@ def create_app(config=None, *, instance_path=None):
     app.register_blueprint(accounts)
     app.register_blueprint(auth)
     app.register_blueprint(cabinet)
+    app.register_blueprint(printing)
     app.cli.add_command(init_db)
     app.cli.add_command(create_admin)
+    app.cli.add_command(clean_print_files)
     return app

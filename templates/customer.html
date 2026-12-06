@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Мои заказы · ОКЭИ ПЕЧАТЬ{% endblock %}
+{% block main_class %} print-main{% endblock %}
+
+{% block content %}
+  <div class="print-heading">
+    <h1>Мои заказы</h1>
+    {% if not draft %}
+      <form method="post" action="{{ url_for('printing.start') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="primary-button">{{ icon('printer') }} Заказать печать</button>
+      </form>
+    {% endif %}
+  </div>
+
+  {% if draft %}
+    <section class="print-panel draft-panel" aria-labelledby="draft-title">
+      <div>
+        <h2 id="draft-title">Черновик печати</h2>
+        <p class="form-hint">{% if draft.documents %}Файлов: {{ draft.documents | length }}{% else %}Готов к загрузке PDF{% endif %}</p>
+      </div>
+      <a class="primary-button" href="{{ url_for('printing.detail', order_id=draft.id) }}">Продолжить оформление</a>
+    </section>
+  {% endif %}
+
+  {% if orders %}
+    <ul class="print-list" aria-label="Оформленные заказы" role="list">
+      {% for order in orders %}
+        <li>
+          <a class="print-panel customer-order" href="{{ url_for('printing.detail', order_id=order.id) }}">
+            <span class="order-file-icon">{{ icon('printer') }}</span>
+            <span><strong>Печать PDF № {{ order.id }}</strong><small>Файлов: {{ order.documents | length }}</small></span>
+            <span class="order-status">Новый</span>
+            <strong>{{ order.price.total | rubles }} ₽</strong>
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+  {% elif not draft %}
+    <p class="form-hint">Здесь появятся оформленные заказы на печать</p>
+  {% endif %}
+{% endblock %}

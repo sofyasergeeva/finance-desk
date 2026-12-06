@@ -1,11 +1,12 @@
 {# category задает категорию, для которой видно поле #}
-{% macro field(name, label, input_type="text", autocomplete="off", required=false, hint=none, category=none, placeholder=none) %}
+{% macro field(name, label, input_type="text", autocomplete="off", required=false, hint=none, category=none, placeholder=none, maxlength=none) %}
   {% set error = errors.get(name) %}
   <div class="form-field"{% if category %} data-category-field="{{ category }}"{% endif %}>
     <label for="{{ name }}">{{ label }}</label>
     <input id="{{ name }}" name="{{ name }}" type="{{ input_type }}" autocomplete="{{ autocomplete }}"
       {% if input_type != "password" %}value="{{ fields.get(name, '') }}"{% endif %}
       {% if placeholder %}placeholder="{{ placeholder }}"{% endif %}
+      {% if maxlength %}maxlength="{{ maxlength }}"{% endif %}
       {% if name == "login" %}autocapitalize="none" spellcheck="false"{% endif %}
       {% if required and not category %}required{% endif %}
       {% if required and category %}data-category-required{% endif %}
