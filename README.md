@@ -2,19 +2,28 @@
 
 Сайт типографии ОКЭИ для заказа печати документов и футболок с принтом
 
-Python, Flask, Jinja, SQLAlchemy, SQLite, HTML, CSS, JavaScript и Docker Compose
+Python, Flask, Jinja, SQLAlchemy, PostgreSQL, HTML, CSS, JavaScript и Docker Compose
 
 Готовы регистрация, вход для трех ролей, управление сотрудниками и тарифами, публичный прайс и оформление печати PDF
 
-Заказчик загружает PDF, выбирает параметры каждого документа и видит расчет. Черновики, заказы и документы сохраняются в томе `instance`
+Заказчик загружает PDF, выбирает параметры каждого документа и видит расчет. Данные PostgreSQL сохраняются в томе `postgres`, PDF и ключ Flask в томе `instance`
 
 Следующий этап включает очередь и обработку заказов сотрудниками
 
 ## Запуск в Docker
 
-Docker Desktop и Compose 2.22.0 или новее. Команды для PowerShell из папки проекта
+Docker Desktop и Compose 2.23.1 или новее. Команды для PowerShell из папки проекта
 
-Подготовка базы при первом запуске и после обновления схемы. Учетные записи, цены и оформленные заказы сохраняются
+Первый запуск требует локального файла `.env` с двумя разными случайными паролями
+
+```dotenv
+POSTGRES_ADMIN_PASSWORD=<пароль администратора PostgreSQL>
+PRINTSHOP_DB_PASSWORD=<пароль приложения>
+```
+
+Пароли задаются при создании тома `postgres`. Для смены пароля в существующей базе требуется обновить роль PostgreSQL и значение в `.env`
+
+Подготовка базы и ключа Flask
 
 ```powershell
 docker compose run --rm --build web python -m flask --app app init-db
@@ -44,9 +53,11 @@ docker compose exec web python -m flask --app app create-admin
 docker compose down
 ```
 
-Запуск тестов при наличии локальной папки `tests`
+Запуск тестов при наличии локального каталога `tests`. Для прогона создается отдельная временная база PostgreSQL
 
 ```powershell
-docker compose build web
-docker run --rm --mount "type=bind,source=$($PWD.Path)\tests,target=/tests,readonly" tipografiya-web python -m unittest discover -s /tests -v
+docker compose up -d --wait db
+docker compose exec -T db createdb -U postgres --owner=printshop printshop_test
+docker compose run --rm --build --no-deps -T --volume "$($PWD.Path)/tests:/tests:ro" web python -m unittest discover -s /tests -v
+docker compose exec -T db dropdb -U postgres printshop_test
 ```

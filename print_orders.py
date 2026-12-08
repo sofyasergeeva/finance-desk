@@ -11,9 +11,10 @@ import click
 from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, send_file, url_for
 from flask.cli import with_appcontext
 from sqlalchemy import func, select
+from sqlalchemy.orm import joinedload
 
 from auth import AUTH_CSRF_KEY, csrf_token, require_role, valid_csrf_token
-from database import CUSTOMER, Order, OrderDocument, open_session
+from database import CUSTOMER, DRAFT_ORDER, Order, OrderDocument, User, open_session
 from pdf_files import (
     MAX_DOCUMENTS, MAX_FILE_PAGES, MAX_FILE_SIZE, MAX_ORDER_PAGES, MAX_ORDER_SIZE, MAX_STORAGE_SIZE,
     MIB, InvalidPdf, document_path, file_is_available, file_version, remove_file, stage_pdf,
@@ -24,6 +25,7 @@ from tariffs import format_price, public_price_list, read_tariffs
 
 printing = Blueprint("printing", __name__, url_prefix="/cabinet/customer/print")
 PRINT_KIND = "print"
+UPLOAD_LOCK = 1
 STEPS = (("documents", "Документы"), ("parameters", "Параметры"), ("review", "Подтверждение"))
 
 
@@ -32,11 +34,15 @@ def owned_print_orders():
     return select(Order).where(Order.customer_id == g.user.id, Order.kind == PRINT_KIND)
 
 
-def find_order(db, order_id):
-    """Возвращает заказ по номеру или отвечает ошибкой доступа к ресурсу"""
+def find_order(db, order_id, *, lock=False):
+    """Читает заказ по номеру, при lock блокирует его перед записью"""
     if not 1 <= order_id <= 2**63 - 1:
         abort(404)
-    order = db.scalar(owned_print_orders().where(Order.id == order_id))
+    query = owned_print_orders().where(Order.id == order_id)
+    if lock:
+        order = db.scalar(query.with_for_update())
+    else:
+        order = db.scalars(query.options(joinedload(Order.documents))).unique().one_or_none()
     if order is None:
         abort(404)
     return order
@@ -50,9 +56,9 @@ def find_document(order, document_id):
     abort(404)
 
 
-def lock_changes(db):
-    """Резервирует запись SQLite до чтения заказа и цен"""
-    db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+def lock_uploads(db):
+    """Согласует проверку общего лимита, запись и очистку PDF"""
+    db.execute(select(func.pg_advisory_xact_lock(UPLOAD_LOCK)))
 
 
 def check_draft(order):
@@ -97,6 +103,8 @@ def apply_submitted_fields(order, fields, selected, stale):
                 value = request.form.get(key, value)
             limit = PAGE_RANGE_LENGTH if key == "pages" else 20
             if not (isinstance(value, str) or (key == "copies" and type(value) is int)) or len(str(value)) > limit:
+                abort(400)
+            if isinstance(value, str) and "\0" in value:
                 abort(400)
             if key in PRINT_OPTIONS and value not in PRINT_OPTIONS[key][1]:
                 abort(400)
@@ -182,8 +190,8 @@ def upload_too_large(error):
 def start():
     """Создает черновик печати или открывает существующий"""
     with open_session() as db, db.begin():
-        lock_changes(db)
-        order = db.scalar(owned_print_orders().where(Order.status == "draft"))
+        db.scalar(select(User.id).where(User.id == g.user.id).with_for_update())
+        order = db.scalar(owned_print_orders().where(DRAFT_ORDER).with_for_update())
         if order is None:
             order = Order(customer_id=g.user.id, kind=PRINT_KIND)
             db.add(order)
@@ -281,15 +289,17 @@ def upload(order_id, document_id):
                 return redirect(target, code=303)
 
             with open_session() as db, db.begin():
-                lock_changes(db)
-                order = find_order(db, order_id)
+                order = find_order(db, order_id, lock=True)
                 check_draft(order)
+                lock_uploads(db)
                 replacing = find_document(order, document_id) if document_id is not None else None
                 retired_key = replacing.file_key if replacing else None
                 saved = attach_documents(db, order, staged, replacing, discard)
                 if saved:
                     sync_upload_directory()
-            discard.pop_all()
+                    db.flush()
+                    # При сбое COMMIT файл мог уже попасть в заказ
+                    discard.pop_all()
             if saved and retired_key:
                 remove_file(document_path(retired_key))
     except OSError:
@@ -303,8 +313,7 @@ def upload(order_id, document_id):
 def remove(order_id, document_id):
     """Удаляет выбранный PDF или черновик со всеми его документами"""
     with open_session() as db, db.begin():
-        lock_changes(db)
-        order = find_order(db, order_id)
+        order = find_order(db, order_id, lock=True)
         check_draft(order)
         if document_id is None:
             keys = [doc.file_key for doc in order.documents]
@@ -345,9 +354,7 @@ def parameters(order_id, preview=False):
     """Редактирует настройки PDF и рассчитывает заказ без изменения тарифов"""
     with open_session() as db, db.begin():
         saving = request.method == "POST" and not preview
-        if saving:
-            lock_changes(db)
-        order = find_order(db, order_id)
+        order = find_order(db, order_id, lock=saving)
         if order.status != "draft":
             if preview:
                 abort(409)
@@ -415,9 +422,8 @@ def review(order_id):
     """Проверяет данные заказчика и подтверждает заказ по показанной цене"""
     with open_session() as db, db.begin():
         saving = request.method == "POST"
-        if saving:
-            lock_changes(db)
-        order = find_order(db, order_id)
+        action = request.form.get("action") if saving else None
+        order = find_order(db, order_id, lock=saving)
         if order.status != "draft":
             return redirect(url_for("printing.detail", order_id=order_id), code=303 if saving else 302)
         configured = [doc for doc in order.documents if doc.settings is not None]
@@ -426,7 +432,7 @@ def review(order_id):
             step = "parameters" if order.documents else "documents"
             return redirect(url_for(f"printing.{step}", order_id=order_id))
         settings = document_fields(order)
-        tariffs = read_tariffs(db)
+        tariffs = read_tariffs(db, lock=action == "confirm")
         quote, problems = calculate_print(configured, settings, tariffs)
         if incomplete:
             quote["total"] = None
@@ -439,7 +445,6 @@ def review(order_id):
 
         name = " ".join(request.form.get("customer_name", "").split())
         comment = request.form.get("comment", "").strip()
-        action = request.form.get("action")
         if action not in {"save", "confirm"}:
             abort(400)
         confirming = action == "confirm"
@@ -451,7 +456,9 @@ def review(order_id):
         errors = {}
         if len(name) > 100 or (name and not name.isprintable()) or (confirming and not name):
             errors["customer_name"] = "Введите имя от 1 до 100 символов"
-        if len(comment) > 500:
+        if "\0" in comment:
+            errors["comment"] = "Проверьте текст комментария"
+        elif len(comment) > 500:
             errors["comment"] = "Сократите комментарий до 500 символов"
         status = 422
         if stale:
@@ -489,7 +496,7 @@ def clean_print_files():
         return
     cutoff = time() - 24 * 60 * 60
     with open_session() as db, db.begin():
-        lock_changes(db)
+        lock_uploads(db)
         linked = set(db.scalars(select(OrderDocument.file_key)))
         for path in directory.iterdir():
             try:

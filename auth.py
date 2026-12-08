@@ -18,8 +18,8 @@ from flask import (
     session,
     url_for,
 )
-from sqlalchemy import delete, insert, literal, select, update
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import insert
 from werkzeug.exceptions import SecurityError, TooManyRequests
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -79,7 +79,7 @@ def reserve_password_attempt(login):
         db.execute(delete(PasswordAttempt).where(PasswordAttempt.expires_at <= now))
         for kind, value, limit in checks:
             key = _digest(f"{request.endpoint}:{kind}:{value}")
-            attempt = sqlite_insert(PasswordAttempt).values(
+            attempt = insert(PasswordAttempt).values(
                 key=key, count=1, expires_at=expires_at
             )
             attempt = attempt.on_conflict_do_update(
@@ -133,23 +133,21 @@ def start_session(login, password, reservation):
         if user.role not in CABINET_ENDPOINTS:
             return None
 
+        user_id = db.scalar(
+            select(User.id).where(
+                User.id == user.id, User.access_state == ACTIVE,
+                User.access_version == user.access_version, User.role == user.role,
+                User.login == user.login, User.password_hash == user.password_hash,
+            ).with_for_update()
+        )
+        if user_id is None:
+            return None
         now = int(time())
         token = secrets.token_urlsafe(32)
-        expires_at = now + current_app.config["LOGIN_SESSION_LIFETIME"]
-        session_values = select(literal(_digest(token)), User.id, literal(expires_at)).where(
-            User.id == user.id,
-            User.login == user.login,
-            User.role == user.role,
-            User.access_state == ACTIVE,
-            User.password_hash == user.password_hash,
-        )
-        result = db.execute(
-            insert(LoginSession.__table__).from_select(
-                ["token_hash", "user_id", "expires_at"], session_values
-            )
-        )
-        if result.rowcount != 1:
-            return None
+        db.add(LoginSession(
+            token_hash=_digest(token), user_id=user_id,
+            expires_at=now + current_app.config["LOGIN_SESSION_LIFETIME"],
+        ))
         release_password_attempt(db, reservation)
         db.execute(delete(LoginSession).where(LoginSession.expires_at <= now))
         return token, user.role

@@ -118,7 +118,8 @@ def staff_form(user_id=None):
                 "name": request.form.get("name", "").strip(),
                 "login": request.form.get("login", "").strip(),
             }
-            if not fields["name"] or len(fields["name"]) > 100:
+            name = fields["name"]
+            if not 1 <= len(name) <= 100 or not name.isprintable():
                 errors["name"] = "Введите имя от 1 до 100 символов"
             if error := login_error(fields["login"]):
                 errors["login"] = error

@@ -1,6 +1,11 @@
 services:
   web:
     build: .
+    environment:
+      PRINTSHOP_DB_PASSWORD: ${PRINTSHOP_DB_PASSWORD:?Set PRINTSHOP_DB_PASSWORD in .env}
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8000:5000"
     volumes:
@@ -10,5 +15,30 @@ services:
         - action: rebuild
           path: .
 
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: printshop
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in .env}
+      PRINTSHOP_DB_PASSWORD: ${PRINTSHOP_DB_PASSWORD:?Set PRINTSHOP_DB_PASSWORD in .env}
+    configs:
+      - source: database_role
+        target: /docker-entrypoint-initdb.d/10-printshop.sql
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "printshop"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+configs:
+  database_role:
+    content: |
+      \getenv printshop_password PRINTSHOP_DB_PASSWORD
+      CREATE ROLE printshop LOGIN PASSWORD :'printshop_password';
+      ALTER DATABASE printshop OWNER TO printshop;
+
 volumes:
   instance:
+  postgres:

@@ -7,13 +7,15 @@ from secrets import token_hex
 import click
 from flask import Flask, current_app, render_template
 from flask.cli import with_appcontext
-from sqlalchemy.exc import OperationalError
+from psycopg.errors import UndefinedTable
+from sqlalchemy import URL
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from werkzeug.exceptions import SecurityError, ServiceUnavailable
 
 from accounts import accounts, create_admin
 from auth import auth
 from cabinet import cabinet
-from database import configure_database, create_tables
+from database import configure_database, create_tables, open_session
 from print_orders import clean_print_files, printing
 from tariffs import TARIFF_GROUPS, format_price, public_price_list, seed_tariffs
 
@@ -46,26 +48,29 @@ def render_http_error(error):
 
 def database_unavailable(error):
     """Записывает ошибку базы в журнал и возвращает ответ 503"""
+    if isinstance(error, ProgrammingError) and not isinstance(error.orig, UndefinedTable):
+        raise error
     current_app.logger.error("База данных недоступна", exc_info=error)
     return render_http_error(ServiceUnavailable())
 
 
-@click.command("init-db", help="Подготовить локальную базу и ключ Flask")
+@click.command("init-db", help="Подготовить базу и ключ Flask")
 @with_appcontext
 def init_db():
-    """Обновляет схему базы и создает ключ Flask при первом запуске"""
-    create_tables()
-    seed_tariffs()
-    if not current_app.secret_key:
-        directory = Path(current_app.instance_path)
-        directory.mkdir(parents=True, exist_ok=True)
-        key_file = directory / SECRET_KEY_FILE
-        try:
-            with key_file.open("x", encoding="ascii") as file:
-                file.write(token_hex(32) + "\n")
-        except FileExistsError:
-            if not key_file.read_text(encoding="ascii").strip():
-                raise click.ClickException("Файл instance/secret_key пуст")
+    """Создает таблицы, наполняет прайс и сохраняет ключ Flask"""
+    with open_session() as db, db.begin():
+        create_tables(db.connection())
+        seed_tariffs(db)
+        if not current_app.secret_key:
+            directory = Path(current_app.instance_path)
+            directory.mkdir(parents=True, exist_ok=True)
+            key_file = directory / SECRET_KEY_FILE
+            try:
+                with key_file.open("x", encoding="ascii") as file:
+                    file.write(token_hex(32) + "\n")
+            except FileExistsError:
+                if not key_file.read_text(encoding="ascii").strip():
+                    raise click.ClickException("Файл instance/secret_key пуст")
     click.echo("База данных готова")
 
 
@@ -77,7 +82,11 @@ def create_app(config=None, *, instance_path=None):
     """
     app = Flask(__name__, instance_path=instance_path)
     app.config.from_mapping(
-        DATABASE=Path(app.instance_path) / "printshop.sqlite3",
+        DATABASE_URL=URL.create(
+            "postgresql+psycopg", username="printshop", password=getenv("PRINTSHOP_DB_PASSWORD"),
+            host="db", database="printshop",
+            query={"connect_timeout": "5", "options": "-c lock_timeout=5000"},
+        ),
         LOGIN_SESSION_LIFETIME=8 * 60 * 60,
         MAX_CONTENT_LENGTH=16_384,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -99,6 +108,7 @@ def create_app(config=None, *, instance_path=None):
     for status in ERROR_PAGES:
         app.register_error_handler(status, render_http_error)
     app.register_error_handler(OperationalError, database_unavailable)
+    app.register_error_handler(ProgrammingError, database_unavailable)
     app.register_blueprint(accounts)
     app.register_blueprint(auth)
     app.register_blueprint(cabinet)

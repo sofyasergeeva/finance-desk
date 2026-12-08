@@ -1,7 +1,6 @@
 """Учетные записи и смена пароля"""
 
 import secrets
-from sqlite3 import SQLITE_CONSTRAINT_UNIQUE
 from time import time
 
 import click
@@ -18,6 +17,7 @@ from flask import (
     url_for,
 )
 from flask.cli import with_appcontext
+from psycopg.errors import UniqueViolation
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash
@@ -84,7 +84,7 @@ def commit_account(db):
     try:
         db.commit()
     except IntegrityError as error:
-        if error.orig.sqlite_errorcode != SQLITE_CONSTRAINT_UNIQUE:
+        if not isinstance(error.orig, UniqueViolation) or error.orig.diag.constraint_name != "user_login":
             raise
         db.rollback()
         return False
@@ -199,7 +199,7 @@ def replace_password(login, current_password, new_password, reservation, *, acti
             )
         )
         if activation:
-            change = change.where(User.temporary_password_expires_at > func.unixepoch())
+            change = change.where(User.temporary_password_expires_at > func.extract("epoch", func.clock_timestamp()))
         if db.execute(change).rowcount != 1:
             return False
         revoke_user_sessions(db, user.id)
@@ -286,14 +286,16 @@ def register():
         elif category == "student":
             fields["study_group"] = request.form.get("study_group", "")
             group = " ".join(fields["study_group"].split()).upper()
-            if not any(char.isalnum() for char in group):
+            if "\0" in group or not any(char.isalnum() for char in group):
                 errors["study_group"] = "Укажите учебную группу"
             elif len(group) > 32:
                 errors["study_group"] = "Введите не более 32 символов"
         elif category == "other":
             details = request.form.get("category_details", "").strip()
             fields["category_details"] = details
-            if len(details) > 120:
+            if "\0" in details:
+                errors["category_details"] = "Проверьте введенные данные"
+            elif len(details) > 120:
                 errors["category_details"] = "Введите не более 120 символов"
 
         if not errors:

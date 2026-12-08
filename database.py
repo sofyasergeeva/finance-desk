@@ -1,9 +1,10 @@
-"""Настройка SQLite и модели приложения"""
-
-from pathlib import Path
+"""Подключение PostgreSQL и модели приложения"""
 
 from flask import current_app
-from sqlalchemy import JSON, URL, CheckConstraint, ForeignKey, Index, String, create_engine, event, inspect, text
+from sqlalchemy import (
+    JSON, BigInteger, CheckConstraint, ForeignKey, Identity, Index, String,
+    UniqueConstraint, create_engine, func, select, text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
 CUSTOMER = "customer"
@@ -13,6 +14,8 @@ ACTIVE = "active"
 PENDING = "pending"
 DISABLED = "disabled"
 PRICE_RUBLE_DIGITS = 9
+DRAFT_ORDER = text("status = 'draft'")
+SCHEMA_LOCK = 2
 
 ACCESS_STATES = "access_state IN ('active', 'pending', 'disabled')"
 TEMPORARY_EXPIRY = "(access_state = 'pending') = (temporary_password_expires_at IS NOT NULL)"
@@ -30,12 +33,13 @@ class User(Base):
         CheckConstraint(
             "role IN ('customer', 'worker', 'admin')", name="user_role"
         ),
+        UniqueConstraint("login", name="user_login"),
         CheckConstraint(ACCESS_STATES, name="user_access_state"),
         CheckConstraint(TEMPORARY_EXPIRY, name="user_temporary_expiry"),
     )
 
-    id: Mapped[int] = mapped_column(primary_key=True)
-    login: Mapped[str] = mapped_column(String(32), unique=True)
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    login: Mapped[str] = mapped_column(String(32))
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(16))
     customer_category: Mapped[str | None] = mapped_column(String(16))
@@ -44,7 +48,7 @@ class User(Base):
     name: Mapped[str | None] = mapped_column(String(100))
     access_state: Mapped[str] = mapped_column(String(16), server_default=ACTIVE)
     access_version: Mapped[int] = mapped_column(server_default="0")
-    temporary_password_expires_at: Mapped[int | None]
+    temporary_password_expires_at: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class LoginSession(Base):
@@ -56,7 +60,7 @@ class LoginSession(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
-    expires_at: Mapped[int] = mapped_column(index=True)
+    expires_at: Mapped[int] = mapped_column(BigInteger, index=True)
 
 
 class PasswordAttempt(Base):
@@ -66,7 +70,7 @@ class PasswordAttempt(Base):
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     count: Mapped[int]
-    expires_at: Mapped[int] = mapped_column(index=True)
+    expires_at: Mapped[int] = mapped_column(BigInteger, index=True)
 
 
 class Tariff(Base):
@@ -75,15 +79,13 @@ class Tariff(Base):
     __tablename__ = "tariffs"
     __table_args__ = (
         CheckConstraint(
-            "price_kopecks IS NULL OR "
-            "(typeof(price_kopecks) = 'integer' AND "
-            f"price_kopecks BETWEEN 1 AND {10 ** (PRICE_RUBLE_DIGITS + 2) - 1})",
+            f"price_kopecks BETWEEN 1 AND {10 ** (PRICE_RUBLE_DIGITS + 2) - 1}",
             name="tariff_price",
         ),
     )
 
     code: Mapped[str] = mapped_column(String(32), primary_key=True)
-    price_kopecks: Mapped[int | None]
+    price_kopecks: Mapped[int | None] = mapped_column(BigInteger)
     version: Mapped[int] = mapped_column(server_default="0")
 
 
@@ -92,12 +94,11 @@ class Order(Base):
 
     __tablename__ = "orders"
     __table_args__ = (
-        Index("one_order_draft", "customer_id", "kind", unique=True, sqlite_where=text("status = 'draft'")),
+        Index("one_order_draft", "customer_id", "kind", unique=True, postgresql_where=DRAFT_ORDER),
         CheckConstraint("(status = 'draft') = (submitted_at IS NULL)", name="order_submission"),
-        {"sqlite_autoincrement": True},
     )
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     customer_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     kind: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(24), default="draft")
@@ -106,7 +107,7 @@ class Order(Base):
     study_group: Mapped[str | None] = mapped_column(String(32))
     comment: Mapped[str] = mapped_column(String(500), default="")
     price: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
-    submitted_at: Mapped[int | None]
+    submitted_at: Mapped[int | None] = mapped_column(BigInteger)
     documents: Mapped[list["OrderDocument"]] = relationship(
         order_by="OrderDocument.id", cascade="all, delete-orphan"
     )
@@ -116,9 +117,7 @@ class OrderDocument(Base):
     """Хранит сведения о PDF и его настройки печати"""
 
     __tablename__ = "order_documents"
-    __table_args__ = {"sqlite_autoincrement": True}
-
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
     file_key: Mapped[str] = mapped_column(String(32), unique=True)
     name: Mapped[str] = mapped_column(String(160))
@@ -128,17 +127,11 @@ class OrderDocument(Base):
     settings: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
-def enable_foreign_keys(connection, _record):
-    """Включает внешние ключи для соединения SQLite"""
-    connection.execute("PRAGMA foreign_keys = ON").close()
-
-
 def configure_database(app):
-    """Подключает SQLite по пути из настроек приложения"""
-    url = URL.create("sqlite", database=str(app.config["DATABASE"]))
-    engine = create_engine(url, hide_parameters=True)
-    event.listen(engine, "connect", enable_foreign_keys)
-    app.extensions["database"] = engine
+    """Настраивает подключение PostgreSQL для приложения"""
+    app.extensions["database"] = create_engine(
+        app.config["DATABASE_URL"], pool_pre_ping=True, hide_parameters=True
+    )
 
 
 def open_session():
@@ -146,31 +139,7 @@ def open_session():
     return Session(current_app.extensions["database"])
 
 
-def create_tables():
-    """Создает таблицы и обновляет существующую схему"""
-    directory = Path(current_app.config["DATABASE"]).parent
-    directory.mkdir(parents=True, exist_ok=True)
-    fields = {
-        "name": "VARCHAR(100)",
-        "access_state": f"VARCHAR(16) NOT NULL DEFAULT '{ACTIVE}' CHECK ({ACCESS_STATES})",
-        "access_version": "INTEGER NOT NULL DEFAULT 0",
-        "temporary_password_expires_at": f"INTEGER CHECK ({TEMPORARY_EXPIRY})",
-    }
-    with current_app.extensions["database"].connect() as connection:
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
-        Base.metadata.create_all(connection)
-        schema = inspect(connection)
-        columns = {column["name"] for column in schema.get_columns("users")}
-        for name, definition in fields.items():
-            if name not in columns:
-                connection.exec_driver_sql(f"ALTER TABLE users ADD COLUMN {name} {definition}")
-        if "settings" not in {column["name"] for column in schema.get_columns("order_documents")}:
-            connection.exec_driver_sql("ALTER TABLE order_documents ADD COLUMN settings JSON")
-        if "settings" in {column["name"] for column in schema.get_columns("orders")}:
-            connection.exec_driver_sql(
-                "UPDATE order_documents SET settings = "
-                "(SELECT settings FROM orders WHERE orders.id = order_documents.order_id) "
-                "WHERE settings IS NULL"
-            )
-            connection.exec_driver_sql("ALTER TABLE orders DROP COLUMN settings")
-        connection.commit()
+def create_tables(connection):
+    """Создает недостающие таблицы с блокировкой до конца транзакции"""
+    connection.execute(select(func.pg_advisory_xact_lock(SCHEMA_LOCK)))
+    Base.metadata.create_all(connection)

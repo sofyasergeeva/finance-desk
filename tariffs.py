@@ -3,9 +3,10 @@
 import re
 from dataclasses import dataclass
 
+from psycopg.errors import UndefinedTable
 from sqlalchemy import select, update
-from sqlalchemy.dialects.sqlite import insert
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from database import PRICE_RUBLE_DIGITS, Tariff, open_session
 
@@ -55,22 +56,24 @@ TARIFF_GROUPS = (
 TARIFF_SPECS = {item.code: item for _, items in TARIFF_GROUPS for item in items}
 
 
-def seed_tariffs():
-    """Добавляет недостающие позиции и сохраняет действующие цены"""
+def seed_tariffs(db):
+    """Добавляет недостающие тарифы в текущей транзакции db"""
     rows = [
         {"code": item.code, "price_kopecks": item.initial_price * 100 if item.initial_price is not None else None}
         for item in TARIFF_SPECS.values()
     ]
-    with open_session() as db, db.begin():
-        db.execute(insert(Tariff.__table__).values(rows).on_conflict_do_nothing())
+    db.execute(insert(Tariff.__table__).values(rows).on_conflict_do_nothing())
 
 
-def read_tariffs(db=None):
-    """Возвращает цены по кодам, db задает текущую транзакцию"""
+def read_tariffs(db=None, *, lock=False):
+    """Читает цены и при lock защищает их до конца транзакции"""
     if db is None:
         with open_session() as session:
             return read_tariffs(session)
-    return {row.code: row for row in db.scalars(select(Tariff))}
+    query = select(Tariff)
+    if lock:
+        query = query.order_by(Tariff.code).with_for_update(read=True)
+    return {row.code: row for row in db.scalars(query)}
 
 
 def public_price_list(prices=None):
@@ -79,6 +82,10 @@ def public_price_list(prices=None):
         try:
             prices = read_tariffs()
         except OperationalError:
+            return None
+        except ProgrammingError as error:
+            if not isinstance(error.orig, UndefinedTable):
+                raise
             return None
     return prices if TARIFF_SPECS.keys() <= prices.keys() else None
 
@@ -107,7 +114,7 @@ def save_prices(changes):
     """
     conflicts = []
     with open_session() as db:
-        for code, (price_kopecks, version) in changes.items():
+        for code, (price_kopecks, version) in sorted(changes.items()):
             result = db.execute(
                 update(Tariff)
                 .where(Tariff.code == code, Tariff.version == version)
