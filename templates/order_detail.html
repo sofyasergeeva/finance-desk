@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% from "order_documents.html" import review_documents with context %}
+{% from "order_progress.html" import progress %}
+
+{% block title %}Заказ № {{ order.id }} · ОКЭИ ПЕЧАТЬ{% endblock %}
+{% block main_class %} print-main order-view{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='orders.js') }}" defer></script>{% endblock %}
+
+{% macro action_fields(action) %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="version" value="{{ order.version }}">
+  <input type="hidden" name="action" value="{{ action }}">
+{% endmacro %}
+
+{% block content %}
+  <div class="print-heading order-heading">
+    {{ nav_link(url_for(queue_url, **list_args), 'К списку заказов', icon_only=true) }}
+    <div><h1>Заказ № {{ order.id }}</h1><p class="form-hint">{{ order.submitted_at | order_date }}</p></div>
+    <strong class="order-detail-total">{{ order.price.total | rubles }} ₽</strong>
+  </div>
+
+  {% if error %}<p class="form-error print-messages" role="alert">{{ error }}</p>{% endif %}
+  {% for category, message in get_flashed_messages(with_categories=true, category_filter=['order-saved', 'print-error']) %}
+    <p class="print-messages{% if category == 'print-error' %} form-error{% endif %}" role="status">{{ message }}</p>
+  {% endfor %}
+
+  {% set target = url_for('orders.change', order_id=order.id, **list_args) %}
+  <section class="print-panel order-overview" aria-label="Ход заказа">
+    <div id="order-state" data-order-live data-order-refresh="{{ url_for('orders.detail' if staff else 'printing.detail',
+      order_id=order.id, before=thread.before if thread else none, **list_args) }}">
+      <p class="order-status order-current" role="status" data-status="{{ order.status }}">{{ order_statuses[order.status] }}</p>
+      {{ progress(progress_steps, progress_index.get(order.status, cancelled_step), order.status == 'cancelled') }}
+    </div>
+      <section id="order-progress" data-order-live class="order-progress" aria-label="{{ 'Обработка заказа' if staff else 'Что дальше' }}"
+        {% if not staff and order.status in ('issued', 'cancelled') %} hidden{% endif %}>
+        {% if staff %}
+          <p><span class="form-hint">Ответственный</span> <strong>{{ (order.assignee.name or order.assignee.login) if order.assignee else 'не назначен' }}</strong></p>
+          {% if order.assignee and order.assignee.access_state != 'active' and order.status not in ('issued', 'cancelled') %}
+            <p class="order-handoff">Требуется передача действующему сотруднику</p>
+          {% endif %}
+          {% if order.started_at %}<p class="form-hint">Изготовление начато {{ order.started_at | order_date }}</p>{% endif %}
+        {% endif %}
+        {% if next_step and (not staff or order.status == 'waiting') %}
+          {% if not staff and awaiting_reply %}
+            <a class="primary-button" href="{% if thread.before %}{{ url_for('printing.detail', order_id=order.id, **list_args) }}{% endif %}#message">Ответить на вопрос</a>
+          {% else %}
+            <p class="form-hint">{{ next_step }}</p>
+            {% if order.status == 'waiting' %}<a class="nav-link" href="#order-chat">Открыть переписку</a>{% endif %}
+          {% endif %}
+        {% endif %}
+        {% if not staff and order.status == 'ready' %}
+          <p class="print-pickup">{{ icon('map-pin') }} <span>Чкалова, 11 · безналичная оплата при получении</span></p>
+        {% endif %}
+
+        {% for action, label in (('accept', 'Взять в работу' if not order.assignee_id else 'Принять в работу'), ('start', 'Начать изготовление'), ('ready', 'Отметить готовность'), ('resume', 'Возобновить обработку')) if action in actions %}
+          <form method="post" action="{{ target }}">
+            {{ action_fields(action) }}
+            {% if action == 'start' %}<p class="form-hint">После начала изготовления отмена недоступна</p>{% endif %}
+            <button class="primary-button">{{ label }}</button>
+          </form>
+        {% endfor %}
+        {% if 'issue' in actions %}
+          <form method="post" action="{{ target }}">
+            {{ action_fields('issue') }}
+            <label class="order-payment"><input type="checkbox" name="paid" value="yes" required> Оплата получена</label>
+            <button class="primary-button">Подтвердить выдачу</button>
+          </form>
+        {% endif %}
+        {% if 'assign' in actions %}
+          <details class="order-action"{% if error and request.form.get('action') == 'assign' %} open{% endif %}>
+            <summary class="nav-link">{{ 'Передать заказ' if order.assignee_id else 'Назначить ответственного' }} {{ icon('chevron-down') }}</summary>
+            <form method="post" action="{{ target }}">
+              {{ action_fields('assign') }}
+              <div class="form-field">
+                <label for="assignee">Ответственный</label>
+                <select id="assignee" name="assignee_id" required>
+                  <option value="">Выберите сотрудника</option>
+                  {% for person in people if person.id != order.assignee_id %}
+                    <option value="{{ person.id }}"{% if error and request.form.get('assignee_id') | int == person.id %} selected{% endif %}>{{ person.name or person.login }}{% if person.id == g.user.id %} (вы){% endif %}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <button class="secondary-button">{{ 'Подтвердить передачу' if order.assignee_id else 'Назначить' }}</button>
+            </form>
+          </details>
+        {% endif %}
+        {% if 'cancel' in actions %}
+          <details class="order-action"{% if error and request.form.get('action') == 'cancel' %} open{% endif %}>
+            <summary class="nav-link">Отменить заказ {{ icon('chevron-down') }}</summary>
+            <form method="post" action="{{ target }}">
+              {{ action_fields('cancel') }}
+              <div class="form-field">
+                <label for="reason">Причина{% if not staff %} <small>необязательно</small>{% endif %}</label>
+                <textarea id="reason" name="reason" rows="2" maxlength="500"{% if staff %} required{% endif %}>{{ request.form.get('reason', '') if error else '' }}</textarea>
+              </div>
+              <button class="secondary-button">Подтвердить отмену</button>
+            </form>
+          </details>
+        {% endif %}
+      </section>
+  </section>
+  <div class="order-layout">
+      {% include "order_chat.html" %}
+      <section class="print-panel order-materials" aria-labelledby="order-documents">
+        <h2 id="order-documents">Документы и параметры</h2>
+        {{ review_documents(icon) }}
+        <p class="form-hint">{{ order.customer_name }}{% if order.study_group %} · {{ order.study_group }}{% endif %}</p>
+        {% if order.comment %}<p class="order-comment"><strong>Комментарий сотруднику</strong><br>{{ order.comment }}</p>{% endif %}
+        {% with summary_compact=true %}{% include "print_summary.html" %}{% endwith %}
+        <details class="order-history">
+          <summary>История заказа</summary>
+          <ol id="order-events" data-order-live class="print-list" role="list">
+            {% for event in events %}
+              <li><strong>{{ event_labels[event.action] }}</strong>
+                <small>{{ event.occurred_at | order_date }}{% if staff %} · {{ event.actor.name or event.actor.login }}{% endif %}</small>
+                {% if staff and event.assignee %}<span>{{ event.assignee.name or event.assignee.login }}</span>{% endif %}
+                {% if event.reason %}<span>{{ event.reason }}</span>{% endif %}
+              </li>
+            {% endfor %}
+          </ol>
+        </details>
+      </section>
+  </div>
+{% endblock %}

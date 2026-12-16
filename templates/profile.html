@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "form_fields.html" import customer_fields, field with context %}
+
+{% block title %}Профиль · ОКЭИ ПЕЧАТЬ{% endblock %}
+{% block main_class %} print-main profile-page{% endblock %}
+
+{% block content %}
+  <div class="print-heading order-heading">
+    {{ nav_link(g.cabinet_url, 'В кабинет', icon_only=true) }}
+    <h1>Профиль</h1>
+  </div>
+  <section class="print-panel" aria-label="Данные профиля">
+      <dl class="print-meta"><div><dt>Логин</dt><dd>{{ g.user.login }}</dd></div></dl>
+      {% for message in get_flashed_messages(category_filter=['profile']) %}<p role="status">{{ message }}</p>{% endfor %}
+      <form class="account-form" method="post"{% if g.user.role == 'customer' %} data-customer-fields{% endif %}>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {{ field("name", "Имя", autocomplete="name", required=true, maxlength=100) }}
+        {% if g.user.role == 'customer' %}
+          {{ customer_fields(categories) }}
+        {% endif %}
+        <button class="primary-button">Сохранить данные</button>
+      </form>
+      <a class="nav-link" href="{{ url_for('accounts.password') }}">Сменить пароль</a>
+  </section>
+{% endblock %}

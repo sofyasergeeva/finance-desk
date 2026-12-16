@@ -28,3 +28,21 @@
   {{ field("password", label, "password", "new-password", required=true, hint=hint) }}
   {{ field("password_repeat", "Повторите пароль", "password", "new-password", required=true) }}
 {% endmacro %}
+{# Показывает категорию и дополнительные поля заказчика #}
+{% macro customer_fields(categories) %}
+  <div class="form-field">
+    <label for="customer_category">Категория</label>
+    <select id="customer_category" name="customer_category" required
+      {% if errors.get("customer_category") %}aria-invalid="true" aria-describedby="category-error"{% endif %}>
+      <option value="">Выберите категорию</option>
+      {% for value, label in categories.items() %}
+        <option value="{{ value }}"{% if fields.get("customer_category") == value %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    {% if errors.get("customer_category") %}
+      <p class="form-error" id="category-error">{{ errors["customer_category"] }}</p>
+    {% endif %}
+  </div>
+  {{ field("study_group", "Учебная группа", required=true, category="student", placeholder="3ПК1", maxlength=32) }}
+  {{ field("category_details", "Уточните категорию (необязательно)", category="other", maxlength=120) }}
+{% endmacro %}

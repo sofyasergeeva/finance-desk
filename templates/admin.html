@@ -16,11 +16,12 @@
 
 {% block content %}
   <div class="admin-content">
-    <h1>Администратор</h1>
-    <nav class="admin-nav" aria-label="Разделы кабинета">
+    {% block admin_title %}<h1>Администратор</h1>{% endblock %}
+    <nav class="admin-nav" aria-label="Разделы кабинета администратора">
       {% for label, endpoint, subpages in (
         ('Сотрудники', 'cabinet.admin', ('cabinet.staff_form', 'cabinet.staff_access')),
-        ('Тарифы', 'cabinet.tariffs', ())
+        ('Тарифы', 'cabinet.tariffs', ()),
+        ('Заказы', 'orders.queue', ('orders.detail',))
       ) %}
         <a href="{{ url_for(endpoint) }}"
           {% if request.endpoint == endpoint %}aria-current="page"

@@ -10,7 +10,7 @@ from pathlib import Path
 from unicodedata import category
 from uuid import uuid4
 
-from flask import current_app
+from flask import abort, current_app, send_file
 
 MIB = 1024 ** 2
 MAX_FILE_SIZE = 20 * MIB
@@ -58,6 +58,19 @@ def file_is_available(key, size):
     except OSError:
         return False
     return stat.S_ISREG(info.st_mode) and info.st_size == size
+
+
+def send_pdf(document):
+    """Отдает PDF разрешенного документа как вложение"""
+    if not file_is_available(document.file_key, document.size):
+        abort(404)
+    try:
+        return send_file(
+            document_path(document.file_key), as_attachment=True, download_name=document.name,
+            mimetype="application/pdf", conditional=False, etag=False,
+        )
+    except FileNotFoundError:
+        abort(404)
 
 
 def sync_upload_directory():

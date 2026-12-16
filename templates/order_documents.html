@@ -1,0 +1,26 @@
+{% macro file_info(document, pages, icon) %}
+  <span class="order-file-icon">{{ icon('file-text') }}</span>
+  <span>
+    <a class="nav-link" href="{{ url_for('orders.download' if staff else 'printing.download', order_id=order.id, document_id=document.id) }}">{{ document.name }}</a>
+    <small>{{ pages }}</small>
+  </span>
+{% endmacro %}
+
+{% macro review_documents(icon) %}
+  <ul class="print-list" role="list">
+    {% for document in order.documents %}
+      {% set document_settings = settings[document.id] %}
+      {% set pages = 'Страницы ' ~ (document.page_range | replace('-', '–') | replace(',', ', ')) if document.page_range else 'Все страницы · ' ~ document.pages %}
+      <li class="print-review-file">
+        <div class="print-file-info">
+          {{ file_info(document, pages, icon) }}
+          <strong>{{ prices.get(document.id, 'Проверьте параметры') }}</strong>
+        </div>
+        <dl class="print-meta">
+          {% for name, (label, values) in options.items() %}<div><dt>{{ label }}</dt><dd>{{ values[document_settings[name]] }}</dd></div>{% endfor %}
+          <div><dt>Экземпляров</dt><dd>{{ document_settings.copies }}</dd></div>
+        </dl>
+      </li>
+    {% endfor %}
+  </ul>
+{% endmacro %}

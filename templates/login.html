@@ -10,13 +10,14 @@
       <p role="status">{{ message }}</p>
     {% endfor %}
     {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
-    <form class="account-form" method="post" action="{{ url_for('auth.login') }}">
+    {% if purpose %}<p class="form-hint">После входа откроется черновик печати</p>{% endif %}
+    <form class="account-form" method="post" action="{{ url_for('auth.login', purpose=purpose) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       {{ login_field() }}
       {{ field("password", "Пароль", "password", "current-password", required=true) }}
       <button class="primary-button" type="submit">Войти</button>
     </form>
-    <p class="account-prompt">Нет аккаунта? {{ nav_link(url_for('accounts.register'), "Зарегистрируйтесь") }}</p>
+    <p class="account-prompt">Нет аккаунта? {{ nav_link(url_for('accounts.register', purpose=purpose), "Зарегистрируйтесь") }}</p>
     <p class="account-prompt">{{ nav_link(url_for('accounts.activate'), "Вход с временным паролем") }}</p>
   </section>
 {% endblock %}

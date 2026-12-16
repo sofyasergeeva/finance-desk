@@ -1,14 +1,16 @@
 {% if quote and quote.total is not none %}
-  <div class="print-total">
-    <span>Итого</span>
-    <strong>{{ quote.total | rubles }} ₽</strong>
-  </div>
+  {% if not summary_compact %}
+    <div class="print-total">
+      <span>Итого</span>
+      <strong>{{ quote.total | rubles }} ₽</strong>
+    </div>
+  {% endif %}
   <dl class="print-quantities">
     <div><dt>Оплачиваемые стороны</dt><dd data-printed-sides>{{ quote.sides if quote.sides is defined else (quote.documents | sum(attribute='pages')) * quote.copies }}</dd></div>
     <div><dt>Физические листы</dt><dd data-print-sheets>{{ quote.sheets }}</dd></div>
   </dl>
-  <p class="form-hint">Цена печати зависит от числа сторон, цена брошюровки от листов в экземпляре</p>
-{% elif quote %}
+  {% if not summary_compact %}<p class="form-hint">Цена печати зависит от числа сторон, цена брошюровки от листов в экземпляре</p>{% endif %}
+{% elif quote and quote.total is none %}
   <p class="form-error">Общий итог появится после исправления отмеченных документов</p>
 {% endif %}
 {% if quote and quote.documents %}

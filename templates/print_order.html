@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "form_fields.html" import field with context %}
+{% from "order_documents.html" import file_info, review_documents with context %}
 
-{% block title %}{% if step == 'detail' %}Заказ № {{ order.id }}{% else %}Заказ печати{% endif %} · ОКЭИ ПЕЧАТЬ{% endblock %}
+{% block title %}Заказ печати · ОКЭИ ПЕЧАТЬ{% endblock %}
 {% block main_class %} print-main{% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='print.js') }}" defer></script>{% endblock %}
 
@@ -37,54 +38,47 @@
   </fieldset>
 {% endmacro %}
 
-{% macro upload_form(document=none) %}
-  <form class="pdf-upload" method="post" enctype="multipart/form-data"
+{% macro upload_form(document=none, dialog=false) %}
+  {% set replacing = document or dialog %}
+  {% set input_id = 'replace-pdf' if replacing else 'choose-pdf' %}
+  <form class="pdf-upload" method="post" enctype="multipart/form-data"{% if not replacing %} data-add-pdf{% endif %}
     action="{{ url_for('printing.upload', order_id=order.id, document_id=document.id) if document else url_for('printing.upload', order_id=order.id) }}">
     {{ hidden_fields() }}
-    {% set input_id = 'replace-' ~ document.id if document else 'choose-pdf' %}
-    <label for="{{ input_id }}">{{ icon('upload') }} {{ 'Выберите новый PDF' if document else 'Выберите или перетащите PDF' }}</label>
+    <label for="{{ input_id }}">{{ icon('upload') }} {{ 'Выбрать PDF' if replacing else 'Добавить PDF' }}</label>
     <span id="{{ input_id }}-hint" class="form-hint">
-      {% if document %}При замене выбор страниц сбрасывается{% else %}До {{ max_files }} PDF без пароля. До {{ max_file_size }} МБ и {{ max_pages }} страниц на файл, до {{ max_order_size }} МБ на заказ{% endif %}
+      {% if replacing %}Диапазон страниц сбросится{% else %}До {{ max_files }} PDF без пароля, до {{ max_file_size }} МБ и {{ max_pages }} страниц на файл. Общий размер до {{ max_order_size }} МБ{% endif %}
     </span>
-    <div class="upload-actions">
-      <input id="{{ input_id }}" type="file" name="pdf" accept=".pdf,application/pdf" required{% if not document %} multiple{% endif %} aria-describedby="{{ input_id }}-hint">
-      <button class="{{ 'secondary-button' if order.documents else 'primary-button' }}" type="submit">{{ 'Заменить' if document else 'Загрузить PDF' }}</button>
-    </div>
     <p class="form-hint" data-upload-status role="status" hidden></p>
+    <div class="upload-actions">
+      <input id="{{ input_id }}" type="file" name="pdf" accept=".pdf,application/pdf" required{% if not replacing %} multiple{% endif %} aria-describedby="{{ input_id }}-hint">
+      <button class="{{ 'secondary-button' if order.documents and not replacing else 'primary-button' }}" type="submit">{{ 'Заменить PDF' if replacing else 'Загрузить PDF' }}</button>
+    </div>
   </form>
-{% endmacro %}
-
-{% macro file_info(document, pages) %}
-  <span class="order-file-icon">{{ icon('file-text') }}</span>
-  <span><a class="nav-link" href="{{ url_for('printing.download', order_id=order.id, document_id=document.id) }}">{{ document.name }}</a><small>{{ pages }}</small></span>
 {% endmacro %}
 
 {% block content %}
   <div class="print-heading">
     {{ nav_link(url_for('cabinet.customer'), 'Мои заказы', icon_only=true) }}
-    <h1>{% if step == 'detail' %}Заказ № {{ order.id }}{% else %}Заказ печати{% endif %}</h1>
-    {% if step == 'detail' %}<span class="order-status">Новый</span>{% endif %}
+    <h1>Заказ печати</h1>
   </div>
 
-  {% if step != 'detail' %}
-    {% if step == 'parameters' %}<button type="submit" form="print-parameters" formnovalidate hidden></button>{% endif %}
-    <nav aria-label="Оформление заказа">
-      <ol class="print-steps" role="list">
-        {% for endpoint, label in steps %}
-          {% set completed = loop.index0 < (0 if step == 'documents' else 1 if step == 'parameters' else 2) %}
-          <li{% if endpoint == step %} aria-current="step"{% elif completed %} class="print-step-done"{% endif %}>
-            {% if step == 'parameters' and endpoint == 'documents' %}
-              <button form="print-parameters" name="action" value="documents" formnovalidate><span>{{ loop.index }}</span>{{ label }}</button>
-            {% elif completed %}
-              <a href="{{ url_for('printing.' ~ endpoint, order_id=order.id) }}"><span>{{ loop.index }}</span>{{ label }}</a>
-            {% else %}
-              <div><span>{{ loop.index }}</span>{{ label }}</div>
-            {% endif %}
-          </li>
-        {% endfor %}
-      </ol>
-    </nav>
-  {% endif %}
+  {% if step == 'parameters' %}<button type="submit" form="print-parameters" formnovalidate hidden></button>{% endif %}
+  <nav aria-label="Оформление заказа">
+    <ol class="print-steps" role="list">
+      {% for endpoint, label in steps %}
+        {% set completed = loop.index0 < (0 if step == 'documents' else 1 if step == 'parameters' else 2) %}
+        <li{% if endpoint == step %} aria-current="step"{% elif completed %} class="print-step-done"{% endif %}>
+          {% if step == 'parameters' and endpoint == 'documents' %}
+            <button form="print-parameters" name="action" value="documents" formnovalidate><span>{{ loop.index }}</span>{{ label }}</button>
+          {% elif completed %}
+            <a href="{{ url_for('printing.' ~ endpoint, order_id=order.id) }}"><span>{{ loop.index }}</span>{{ label }}</a>
+          {% else %}
+            <div><span>{{ loop.index }}</span>{{ label }}</div>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ol>
+  </nav>
 
   {% set messages = get_flashed_messages(with_categories=true, category_filter=['print-error', 'print-saved']) %}
   {% if messages or (step != 'parameters' and errors.get('order')) %}
@@ -95,30 +89,29 @@
   {% endif %}
 
   <div class="print-layout{% if step == 'documents' %} print-documents{% endif %}">
-    {% if step != 'documents' %}
-      <aside class="print-panel print-cost" aria-labelledby="print-cost-title">
-        <h2 id="print-cost-title" tabindex="-1">{{ icon('receipt-text') }} Стоимость заказа</h2>
-        <p class="form-hint" data-price-status role="status" hidden>Обновляем расчет…</p>
-        <div data-print-total aria-live="polite">{% include 'print_summary.html' %}</div>
-        {% if step in ('review', 'detail') %}<p class="print-pickup">{{ icon('map-pin') }} <span>Самовывоз · Чкалова, 11<br><small>Безналичная оплата при получении</small></span></p>{% endif %}
-      </aside>
-    {% endif %}
     <section class="print-panel" aria-labelledby="print-section">
       {% if step == 'documents' %}
         <h2 id="print-section">PDF для печати</h2>
-        {% if order.documents | length < max_files %}{{ upload_form() }}{% endif %}
+        {% if replacement %}
+          <div class="replacement-panel">
+            <h3>Заменить {{ replacement.name }}</h3>
+            {{ upload_form(replacement) }}
+            {{ nav_link(url_for('printing.documents', order_id=order.id), 'Отмена') }}
+          </div>
+        {% elif order.documents | length < max_files %}
+          {{ upload_form() }}
+        {% endif %}
         {% if order.documents %}
           <ul class="print-list" role="list">
             {% for document in order.documents %}
               <li class="print-file">
                 <div class="print-file-info">
-                  {{ file_info(document, 'Страниц: ' ~ document.pages) }}
+                  {{ file_info(document, 'Страниц: ' ~ document.pages, icon) }}
                 </div>
                 <div class="file-actions">
-                  <details>
-                    <summary class="nav-link">Заменить {{ icon('chevron-down') }}</summary>
-                    {{ upload_form(document) }}
-                  </details>
+                  <a class="nav-link" href="{{ url_for('printing.documents', order_id=order.id, replace=document.id) }}"
+                    data-replace-url="{{ url_for('printing.upload', order_id=order.id, document_id=document.id) }}"
+                    data-replace-name="{{ document.name }}" aria-label="Заменить {{ document.name }}">Заменить</a>
                   <form method="post" action="{{ url_for('printing.remove', order_id=order.id, document_id=document.id) }}">
                     {{ hidden_fields() }}
                     <button class="nav-link" aria-label="Удалить {{ document.name }}">{{ icon('x') }}</button>
@@ -127,6 +120,16 @@
               </li>
             {% endfor %}
           </ul>
+          {% if not replacement %}
+            <dialog id="replace-dialog" aria-labelledby="replace-title" aria-describedby="replace-name">
+              <div class="dialog-header">
+                <h2 id="replace-title">Заменить PDF</h2>
+                <form method="dialog"><button class="close-button" aria-label="Закрыть окно">{{ icon('x') }}</button></form>
+              </div>
+              <p id="replace-name" class="form-hint" data-replace-current></p>
+              {{ upload_form(dialog=true) }}
+            </dialog>
+          {% endif %}
         {% endif %}
         {% if order.documents %}
           <div class="print-actions">
@@ -186,61 +189,45 @@
               <span class="form-hint" id="apply-hint">Диапазоны страниц сохранятся</span>
             </div>
           {% endif %}
-          <a class="nav-link print-price-link" href="#print-cost-title">К расчету стоимости</a>
+          <a class="nav-link print-price-link" href="#print-cost-title">Расчет <strong data-price-amount>{% if quote and quote.total is not none %}{{ quote.total | rubles }} ₽{% endif %}</strong></a>
           <div class="print-actions">
             <button class="secondary-button" name="action" value="save" formnovalidate>Сохранить параметры</button>
             <button class="primary-button" name="action" value="continue" formnovalidate>Проверить заказ</button>
           </div>
         </form>
       {% else %}
-        <h2 id="print-section">{% if step == 'detail' %}Печать PDF{% else %}Проверьте заказ{% endif %}</h2>
-        <ul class="print-list" role="list">
-          {% for document in order.documents %}
-            {% set document_settings = settings[document.id] %}
-            {% set pages = 'Страницы ' ~ (document.page_range | replace('-', '–') | replace(',', ', ')) if document.page_range else 'Все страницы · ' ~ document.pages %}
-            <li class="print-review-file">
-              <div class="print-file-info">
-                {{ file_info(document, pages) }}
-                <strong>{{ prices.get(document.id, 'Проверьте параметры') }}</strong>
-              </div>
-              <dl class="print-meta">
-                {% for name, (label, values) in options.items() %}<div><dt>{{ label }}</dt><dd>{{ values[document_settings[name]] }}</dd></div>{% endfor %}
-                <div><dt>Экземпляров</dt><dd>{{ document_settings.copies }}</dd></div>
-              </dl>
-            </li>
-          {% endfor %}
-        </ul>
-        {% if step == 'detail' %}
-          <dl class="print-meta">
-            <div><dt>Заказчик</dt><dd>{{ order.customer_name }}</dd></div>
-            {% if order.study_group %}<div><dt>Учебная группа</dt><dd>{{ order.study_group }}</dd></div>{% endif %}
-          </dl>
-        {% endif %}
-        {% if step == 'review' %}
-          <form method="post" class="print-review">
-            {{ hidden_fields() }}
-            <input type="hidden" name="quote" value="{{ quote_key }}">
-            <input type="hidden" name="original_name" value="{{ order.customer_name }}">
-            <input type="hidden" name="original_comment" value="{{ order.comment }}">
-            <div class="print-fields">
-              {{ field('customer_name', 'Имя заказчика', autocomplete='name', required=true, maxlength=100) }}
-              {% if g.user.study_group %}<div class="form-field"><span>Учебная группа</span><strong>{{ g.user.study_group }}</strong></div>{% endif %}
-            </div>
-            <div class="form-field">
-              <label for="comment">Комментарий сотруднику <small>необязательно</small></label>
-              <textarea id="comment" name="comment" rows="3" maxlength="500"{{ invalid('comment') }}>{{ fields.comment }}</textarea>
-              {{ field_error('comment') }}
-            </div>
-            <div class="print-actions">
-              <button class="secondary-button" name="action" value="save" formnovalidate>Сохранить черновик</button>
-              {% if quote and quote.total is not none %}<button class="primary-button" name="action" value="confirm">Оформить заказ</button>{% endif %}
-            </div>
-          </form>
-        {% elif order.comment %}
-          <p class="order-comment"><strong>Комментарий сотруднику</strong><br>{{ order.comment }}</p>
-        {% endif %}
+        <h2 id="print-section">Проверьте заказ</h2>
+        {{ review_documents(icon) }}
+        <form method="post" class="print-review">
+          {{ hidden_fields() }}
+          <input type="hidden" name="quote" value="{{ quote_key }}">
+          <input type="hidden" name="original_name" value="{{ order.customer_name or g.user.name or '' }}">
+          <input type="hidden" name="original_comment" value="{{ order.comment }}">
+          <div class="print-fields">
+            {{ field('customer_name', 'Имя заказчика', autocomplete='name', required=true, maxlength=100) }}
+            {% if g.user.study_group %}<div class="form-field"><span>Учебная группа</span><strong>{{ g.user.study_group }}</strong></div>{% endif %}
+          </div>
+          <div class="form-field">
+            <label for="comment">Комментарий сотруднику <small>необязательно</small></label>
+            <textarea id="comment" name="comment" rows="3" maxlength="500"{{ invalid('comment') }}>{{ fields.comment }}</textarea>
+            {{ field_error('comment') }}
+          </div>
+          <a class="nav-link print-price-link" href="#print-cost-title">Итого {% if quote and quote.total is not none %}{{ quote.total | rubles }} ₽{% endif %}</a>
+          <div class="print-actions">
+            <button class="secondary-button" name="action" value="save" formnovalidate>Сохранить черновик</button>
+            {% if quote and quote.total is not none %}<button class="primary-button" name="action" value="confirm">Оформить заказ</button>{% endif %}
+          </div>
+        </form>
       {% endif %}
     </section>
+    {% if step != 'documents' %}
+      <aside class="print-panel print-cost" aria-labelledby="print-cost-title">
+        <h2 id="print-cost-title" tabindex="-1">{{ icon('receipt-text') }} Стоимость заказа</h2>
+        <p class="form-hint" data-price-status role="status" hidden>Обновляем расчет…</p>
+        <div data-print-total aria-live="polite">{% include 'print_summary.html' %}</div>
+        {% if step == 'review' %}<p class="print-pickup">{{ icon('map-pin') }} <span>Самовывоз · Чкалова, 11<br><small>Безналичная оплата при получении</small></span></p>{% endif %}
+      </aside>
+    {% endif %}
   </div>
 
   {% if step == 'documents' %}

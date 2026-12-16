@@ -1,6 +1,7 @@
 **
 !*.py
 !requirements.txt
+!migrations/**/*.py
 !templates/**/*.html
 !static/**/*.css
 !static/**/*.js

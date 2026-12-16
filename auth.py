@@ -24,7 +24,7 @@ from werkzeug.exceptions import SecurityError, TooManyRequests
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database import (
-    ACTIVE, ADMIN, CUSTOMER, WORKER, LoginSession, PasswordAttempt, User, open_session,
+    ACTIVE, ADMIN, CUSTOMER, WORKER, LoginSession, PasswordAttempt, User, open_session, print_draft_id,
 )
 
 auth = Blueprint("auth", __name__)
@@ -116,10 +116,10 @@ def password_matches(password, password_hash):
     return matches and password_hash is not None
 
 
-def start_session(login, password, reservation):
+def start_session(login, password, reservation, *, for_print=False):
     """Открывает сеанс по логину и паролю
 
-    Возвращает токен и роль при входе или None при отказе
+    Возвращает токен, роль и номер черновика, если заказчик начал с печати
     """
     if not LOGIN_PATTERN.fullmatch(login):
         return None
@@ -150,7 +150,8 @@ def start_session(login, password, reservation):
         ))
         release_password_attempt(db, reservation)
         db.execute(delete(LoginSession).where(LoginSession.expires_at <= now))
-        return token, user.role
+        draft_id = print_draft_id(db, user_id) if for_print and user.role == CUSTOMER else None
+        return token, user.role, draft_id
 
 
 def resolve_session(token):
@@ -159,7 +160,10 @@ def resolve_session(token):
     now = int(time())
     with open_session() as db:
         record = db.execute(
-            select(User.id, User.login, User.role, User.access_state, User.study_group, LoginSession.expires_at)
+            select(
+                User.id, User.login, User.role, User.access_state, User.name, User.customer_category,
+                User.study_group, User.category_details, LoginSession.expires_at,
+            )
             .join(LoginSession, LoginSession.user_id == User.id)
             .where(LoginSession.token_hash == token_hash)
         ).one_or_none()
@@ -202,11 +206,28 @@ def load_user():
         flash("Сеанс завершен. Войдите снова", "auth")
     else:
         g.cabinet_url = url_for(CABINET_ENDPOINTS[g.user.role])
-        g.logout_csrf_token = csrf_token(AUTH_CSRF_KEY)
+        g.auth_csrf_token = csrf_token(AUTH_CSRF_KEY)
 
 
-def require_role(role):
-    """Возвращает декоратор доступа для указанной роли"""
+def lock_account(db, *, write=False):
+    """Проверяет сеанс и блокирует учетную запись для изменения при write"""
+    user = db.scalar(
+        select(User).where(User.id == g.user.id, User.role == g.user.role, User.access_state == ACTIVE)
+        .with_for_update(read=not write)
+    )
+    token = db.scalar(
+        select(LoginSession.token_hash).where(
+            LoginSession.token_hash == _digest(session["login_token"]),
+            LoginSession.user_id == g.user.id, LoginSession.expires_at > int(time()),
+        ).with_for_update(read=True)
+    )
+    if user is None or token is None:
+        abort(403)
+    return user
+
+
+def require_role(*roles):
+    """Возвращает декоратор доступа для указанных ролей"""
 
     def decorate(view):
         """Добавляет проверку роли к обработчику"""
@@ -216,7 +237,7 @@ def require_role(role):
             """Проверяет роль и передает аргументы обработчику"""
             if g.user is None:
                 return redirect(url_for("auth.login"))
-            if g.user.role != role:
+            if g.user.role not in roles:
                 abort(403)
             return view(*args, **kwargs)
 
@@ -234,6 +255,7 @@ def login():
         return redirect(g.cabinet_url)
 
     login_value = ""
+    for_print = request.args.get("purpose") == "print"
     error = None
     status = 200
     if request.method == "POST":
@@ -244,13 +266,14 @@ def login():
         else:
             password = request.form.get("password", "")
             reservation = reserve_password_attempt(login_value)
-            authenticated = start_session(login_value, password, reservation)
+            authenticated = start_session(login_value, password, reservation, for_print=for_print)
             if authenticated:
-                token, role = authenticated
+                token, role, draft_id = authenticated
                 session.clear()
                 session["login_token"] = token
                 csrf_token(AUTH_CSRF_KEY)
-                return redirect(url_for(CABINET_ENDPOINTS[role]), code=303)
+                target = url_for("printing.documents", order_id=draft_id) if draft_id else url_for(CABINET_ENDPOINTS[role])
+                return redirect(target, code=303)
             error = "Неверный логин или пароль"
             status = 422
 
@@ -259,6 +282,7 @@ def login():
         fields={"login": login_value[:32]},
         errors={},
         error=error,
+        purpose="print" if for_print else None,
         csrf_token=csrf_token(AUTH_CSRF_KEY),
     ), status
 

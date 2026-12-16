@@ -1,0 +1,53 @@
+<div id="order-chat" data-order-live{% if not thread %} hidden{% endif %}>
+  {% if thread %}
+    <section class="print-panel order-chat" aria-labelledby="chat-title">
+      <h2 id="chat-title">Переписка</h2>
+      {% if thread.older or thread.before %}
+        <nav class="chat-pages" aria-label="Страницы переписки">
+          {% set detail_url = 'orders.detail' if staff else 'printing.detail' %}
+          {% if thread.older %}<a class="chat-link" href="{{ url_for(detail_url, order_id=order.id, before=thread.older, **list_args) }}#order-chat">Ранние сообщения</a>{% endif %}
+          {% if thread.before %}<a class="chat-link" href="{{ url_for(detail_url, order_id=order.id, **list_args) }}#order-chat">К последним сообщениям</a>{% endif %}
+        </nav>
+      {% endif %}
+      {% if thread.rows %}
+        <ol class="print-list chat-messages" role="list" aria-label="Сообщения"{% if not thread.before %}
+          data-read-url="{{ url_for('orders.read', order_id=order.id) }}" data-csrf="{{ csrf_token }}"{% endif %}>
+          {% set marker = namespace(shown=false) %}
+          {% for message in thread.rows %}
+            {% set mine = message.author_id == g.user.id %}
+            {% if not thread.before and not mine and message.id > thread.read_through and not marker.shown %}
+              <li class="chat-new">Новые сообщения</li>
+              {% set marker.shown = true %}
+            {% endif %}
+            <li class="chat-message{% if mine %} chat-mine{% endif %}" data-message-id="{{ message.id }}"{% if not mine and message.id > thread.read_through %} data-unread{% endif %}>
+              <div class="chat-meta">
+                <strong>{% if mine %}Вы{% elif message.author_id == order.customer_id %}{{ order.customer_name }}{% elif message.author.name %}{{ message.author.name }}{% elif staff %}{{ message.author.login }}{% else %}{{ 'Администратор' if message.author.role == 'admin' else 'Сотрудник типографии' }}{% endif %}</strong>
+                <small>{{ message.sent_at | order_date }}</small>
+              </div>
+              {% if message.is_question %}<small class="chat-question">Запрос уточнения</small>{% endif %}
+              <p>{{ message.body }}</p>
+              {% if loop.last %}<span data-read-end aria-hidden="true"></span>{% endif %}
+            </li>
+          {% endfor %}
+        </ol>
+      {% endif %}
+      {% if thread.can_write %}
+        <form class="chat-form" method="post" action="{{ target }}" enctype="multipart/form-data">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="version" value="{{ order.version }}">
+          <input type="hidden" name="message_key" value="{{ thread.key }}">
+          <div class="form-field">
+            <label for="message">Сообщение</label>
+            <textarea id="message" name="body" rows="2" maxlength="{{ message_limit }}" required>{{ request.form.get('body', '')[:message_limit] if error else '' }}</textarea>
+          </div>
+          <div class="chat-buttons">
+            <button class="primary-button" name="action" value="send">Отправить</button>
+            {% if 'ask' in actions %}<button class="secondary-button" name="action" value="ask">Запросить уточнение</button>{% endif %}
+          </div>
+        </form>
+      {% elif not thread.before %}
+        <p class="form-hint">{% if order.status in ('issued', 'cancelled') %}Переписка завершена{% elif not order.assignee_id and not staff %}Переписка откроется после назначения сотрудника{% elif not thread.rows %}Сообщений пока нет{% else %}Переписка открыта для просмотра{% endif %}</p>
+      {% endif %}
+    </section>
+  {% endif %}
+</div>

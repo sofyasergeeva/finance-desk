@@ -4,6 +4,7 @@
   <section class="error-page">
     <h1>{{ title }}</h1>
     <p>{{ message }}</p>
-    {{ nav_link(url_for('index'), "На главную", back=true) }}
+    {% if g.user %}{{ nav_link(g.cabinet_url, "В кабинет", back=true) }}
+    {% else %}{{ nav_link(url_for('index'), "На главную", back=true) }}{% endif %}
   </section>
 {% endblock %}

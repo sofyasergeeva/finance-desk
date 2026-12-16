@@ -3,15 +3,20 @@
 {% block content %}
   <section class="hero" aria-labelledby="hero-title">
     <div class="hero-copy">
-      <h1 id="hero-title">Оформите заказ</h1>
-      <p>Печатаем документы и наносим ваш дизайн на футболки</p>
+      <h1 id="hero-title">Печать документов</h1>
+      <p>Печать PDF в форматах А4 и А3 с самовывозом в типографии ОКЭИ</p>
       <div class="hero-actions">
-        {% if g.user %}
+        {% if g.user and g.user.role == 'customer' %}
+          <form method="post" action="{{ url_for('printing.start') }}">
+            <input type="hidden" name="csrf_token" value="{{ g.auth_csrf_token }}">
+            <button class="primary-button">{{ icon('upload') }} Заказать печать</button>
+          </form>
+        {% elif g.user %}
           <a class="primary-button" href="{{ g.cabinet_url }}">{{ icon('user-round') }} Перейти в кабинет</a>
         {% else %}
-          <button class="primary-button" type="button" data-auth-dialog aria-haspopup="dialog">
+          <a class="primary-button" href="{{ url_for('auth.login', purpose='print') }}">
             {{ icon('upload') }} Заказать печать
-          </button>
+          </a>
         {% endif %}
       </div>
     </div>
@@ -23,12 +28,9 @@
     <h2 id="order-guide-title">Как оформить заказ</h2>
     <ol class="order-steps" role="list">
       {% for symbol, label in (
-        ('user-round', 'Войдите или зарегистрируйтесь'),
-        ('upload', 'Загрузите файл'),
-        ('sliders-horizontal', 'Выберите параметры'),
-        ('receipt-text', 'Оформите заказ'),
-        ('list-checks', 'Отслеживайте статус'),
-        ('map-pin', 'Заберите в типографии')
+        ('upload', 'Загрузите PDF'),
+        ('sliders-horizontal', 'Настройте печать'),
+        ('map-pin', 'Заберите готовый заказ')
       ) %}
         <li>
           <span class="step-icon">{{ icon(symbol) }}</span>

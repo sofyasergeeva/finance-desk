@@ -2,14 +2,13 @@
 
 from time import time
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
 
 from accounts import change_worker_access, find_worker, login_error, save_worker
 from auth import AUTH_CSRF_KEY, csrf_token, require_role, valid_csrf_token
-from database import ADMIN, CUSTOMER, PRICE_RUBLE_DIGITS, WORKER, Order, User, open_session
-from print_orders import owned_print_orders
+from database import ADMIN, CUSTOMER, PRICE_RUBLE_DIGITS, WORKER, User, open_session
+from orders import render_queue
 from tariffs import (
     IN_PERSON, MERCH, PRICE_INPUT_LENGTH, PRINT_ADDONS, PRINT_ROWS, TARIFF_SPECS,
     parse_price, read_tariffs, save_prices,
@@ -22,19 +21,14 @@ cabinet = Blueprint("cabinet", __name__, url_prefix="/cabinet")
 @require_role(CUSTOMER)
 def customer():
     """Показывает заказы и черновик заказчика"""
-    with open_session() as db:
-        orders = db.scalars(owned_print_orders().options(selectinload(Order.documents)).order_by(Order.id.desc())).all()
-        return render_template(
-            "customer.html", draft=next((order for order in orders if order.status == "draft"), None),
-            orders=[order for order in orders if order.status != "draft"], csrf_token=csrf_token(AUTH_CSRF_KEY),
-        )
+    return render_queue()
 
 
 @cabinet.get("/worker")
 @require_role(WORKER)
 def worker():
-    """Показывает кабинет сотрудника"""
-    return render_template("cabinet.html", title="Кабинет сотрудника")
+    """Показывает рабочую очередь сотрудника"""
+    return render_queue()
 
 
 @cabinet.get("/admin")
@@ -94,6 +88,7 @@ def tariffs():
         print_rows=PRINT_ROWS, print_addons=PRINT_ADDONS, side_groups=(IN_PERSON, MERCH),
         price_digits=PRICE_RUBLE_DIGITS, price_input_length=PRICE_INPUT_LENGTH,
         drafts=drafts, errors=errors, conflicts=conflicts,
+        tariff_labels={code: item.name for code, item in TARIFF_SPECS.items()} if errors else {},
     ), 409 if conflicts else 422 if errors else 200
 
 

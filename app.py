@@ -15,7 +15,8 @@ from werkzeug.exceptions import SecurityError, ServiceUnavailable
 from accounts import accounts, create_admin
 from auth import auth
 from cabinet import cabinet
-from database import configure_database, create_tables, open_session
+from database import configure_database, open_session, prepare_schema
+from orders import orders, order_date, ORDER_STATUSES
 from print_orders import clean_print_files, printing
 from tariffs import TARIFF_GROUPS, format_price, public_price_list, seed_tariffs
 
@@ -57,9 +58,9 @@ def database_unavailable(error):
 @click.command("init-db", help="Подготовить базу и ключ Flask")
 @with_appcontext
 def init_db():
-    """Создает таблицы, наполняет прайс и сохраняет ключ Flask"""
+    """Обновляет схему, наполняет прайс и сохраняет ключ Flask"""
     with open_session() as db, db.begin():
-        create_tables(db.connection())
+        prepare_schema(db.connection())
         seed_tariffs(db)
         if not current_app.secret_key:
             directory = Path(current_app.instance_path)
@@ -104,6 +105,8 @@ def create_app(config=None, *, instance_path=None):
     app.add_template_global(public_price_list, "get_public_prices")
     app.add_template_global(TARIFF_GROUPS, "tariff_groups")
     app.add_template_filter(format_price, "rubles")
+    app.add_template_filter(order_date, "order_date")
+    app.add_template_global(ORDER_STATUSES, "order_statuses")
     app.add_url_rule("/", view_func=index)
     for status in ERROR_PAGES:
         app.register_error_handler(status, render_http_error)
@@ -113,6 +116,7 @@ def create_app(config=None, *, instance_path=None):
     app.register_blueprint(auth)
     app.register_blueprint(cabinet)
     app.register_blueprint(printing)
+    app.register_blueprint(orders)
     app.cli.add_command(init_db)
     app.cli.add_command(create_admin)
     app.cli.add_command(clean_print_files)

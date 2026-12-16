@@ -12,6 +12,7 @@ RUN useradd --system --user-group app \
     && install -d -m 0700 -o app -g app /app/instance
 
 COPY *.py ./
+COPY migrations/ ./migrations/
 COPY templates/ ./templates/
 COPY static/ ./static/
 

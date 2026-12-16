@@ -27,8 +27,10 @@ from auth import (
     LOGIN_PATTERN,
     PASSWORD_MAX_LENGTH,
     csrf_token,
+    lock_account,
     password_matches,
     release_password_attempt,
+    require_role,
     reserve_password_attempt,
     revoke_user_sessions,
     valid_csrf_token,
@@ -77,6 +79,66 @@ def validate_credentials(login, password, password_repeat=None):
     if error := login_error(login):
         errors["login"] = error
     return errors
+
+
+def customer_details(form):
+    """Возвращает поля формы заказчика, учебную группу для записи и ошибки"""
+    category = form.get("customer_category", "")
+    fields = {"customer_category": category, "study_group": "", "category_details": ""}
+    errors = {}
+    group = None
+    if category not in CUSTOMER_CATEGORIES:
+        errors["customer_category"] = "Выберите категорию"
+    elif category == "student":
+        fields["study_group"] = form.get("study_group", "")
+        group = " ".join(fields["study_group"].split()).upper()
+        if "\0" in group or not any(char.isalnum() for char in group):
+            errors["study_group"] = "Укажите учебную группу"
+        elif len(group) > 32:
+            errors["study_group"] = "Введите не более 32 символов"
+    elif category == "other":
+        details = form.get("category_details", "").strip()
+        fields["category_details"] = details
+        if "\0" in details:
+            errors["category_details"] = "Проверьте введенные данные"
+        elif len(details) > 120:
+            errors["category_details"] = "Введите не более 120 символов"
+    return fields, group, errors
+
+
+@accounts.route("/cabinet/profile", methods=["GET", "POST"])
+@require_role(CUSTOMER, WORKER, ADMIN)
+def profile():
+    """Показывает и сохраняет личные данные текущей учетной записи"""
+    errors = {}
+    user = g.user
+    fields = {"name": user.name or "", "customer_category": user.customer_category or "",
+              "study_group": user.study_group or "", "category_details": user.category_details or ""}
+    if request.method == "POST":
+        if not valid_csrf_token(AUTH_CSRF_KEY):
+            abort(400)
+        name = " ".join(request.form.get("name", "").split())
+        fields["name"] = name
+        if not 1 <= len(name) <= 100 or not name.isprintable():
+            errors["name"] = "Введите имя от 1 до 100 символов"
+        if user.role == CUSTOMER:
+            details, group, detail_errors = customer_details(request.form)
+            fields.update(details)
+            errors.update(detail_errors)
+        if not errors:
+            with open_session() as db, db.begin():
+                account = lock_account(db, write=True)
+                account.name = name
+                if user.role == CUSTOMER:
+                    account.customer_category = fields["customer_category"]
+                    account.study_group = group
+                    account.category_details = fields["category_details"] or None
+            flash("Профиль сохранен", "profile")
+            return redirect(url_for("accounts.profile"), code=303)
+    return render_template(
+        "profile.html", fields=fields, errors=errors,
+        categories=CUSTOMER_CATEGORIES, csrf_token=csrf_token(AUTH_CSRF_KEY),
+    ), 422 if errors else 200
 
 
 def commit_account(db):
@@ -261,6 +323,7 @@ def password_form(activation):
 @accounts.route("/register", methods=["GET", "POST"])
 def register():
     """Показывает форму и сохраняет учетную запись заказчика"""
+    purpose = "print" if request.args.get("purpose") == "print" else None
     if not current_app.secret_key:
         return render_template("register.html", unavailable=True), 503
 
@@ -268,48 +331,26 @@ def register():
     errors = {}
     if request.method == "POST":
         if not valid_csrf_token(REGISTRATION_CSRF_KEY):
-            return render_template("register.html", invalid_token=True), 400
+            return render_template("register.html", invalid_token=True, purpose=purpose), 400
 
-        fields = {
-            "login": request.form.get("login", "").strip(),
-            "customer_category": request.form.get("customer_category", ""),
-            "study_group": "",
-            "category_details": "",
-        }
-        category = fields["customer_category"]
-        group = None
+        fields, group, errors = customer_details(request.form)
+        fields["login"] = request.form.get("login", "").strip()
         password = request.form.get("password", "")
         password_repeat = request.form.get("password_repeat", "")
-        errors = validate_credentials(fields["login"], password, password_repeat)
-        if category not in CUSTOMER_CATEGORIES:
-            errors["customer_category"] = "Выберите категорию"
-        elif category == "student":
-            fields["study_group"] = request.form.get("study_group", "")
-            group = " ".join(fields["study_group"].split()).upper()
-            if "\0" in group or not any(char.isalnum() for char in group):
-                errors["study_group"] = "Укажите учебную группу"
-            elif len(group) > 32:
-                errors["study_group"] = "Введите не более 32 символов"
-        elif category == "other":
-            details = request.form.get("category_details", "").strip()
-            fields["category_details"] = details
-            if "\0" in details:
-                errors["category_details"] = "Проверьте введенные данные"
-            elif len(details) > 120:
-                errors["category_details"] = "Введите не более 120 символов"
+        errors.update(validate_credentials(fields["login"], password, password_repeat))
 
         if not errors:
             user = User(
                 login=fields["login"].lower(),
                 role=CUSTOMER,
-                customer_category=category,
+                customer_category=fields["customer_category"],
                 study_group=group,
                 category_details=fields["category_details"] or None,
             )
             if save_account(user, password):
                 session.pop(REGISTRATION_CSRF_KEY, None)
                 flash("Учетная запись создана", "registration")
-                return redirect(url_for("accounts.register"), code=303)
+                return redirect(url_for("accounts.register", purpose=purpose), code=303)
             errors["login"] = "Этот логин недоступен"
 
     return render_template(
@@ -319,6 +360,7 @@ def register():
         fields=fields,
         errors=errors,
         password_hint=PASSWORD_HINT,
+        purpose=purpose,
     ), 422 if errors else 200
 
 

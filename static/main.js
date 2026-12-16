@@ -92,7 +92,6 @@ function tick() {
 
 const servicesMenu = document.querySelector("#services");
 const servicesToggle = servicesMenu.querySelector("summary");
-const authDialog = document.querySelector("#auth-dialog");
 const accountMenu = document.querySelector("#account-menu");
 let servicesHoverOnly = false;
 
@@ -132,10 +131,6 @@ servicesMenu.addEventListener("focusout", (event) => {
   if (!servicesMenu.contains(event.relatedTarget)) closeServices();
 });
 
-for (const trigger of document.querySelectorAll("[data-auth-dialog]")) {
-  trigger.addEventListener("click", () => authDialog.showModal());
-}
-
 document.addEventListener("click", (event) => {
   if (!hoursMenu.contains(event.target)) hoursMenu.open = false;
   if (!servicesMenu.contains(event.target)) closeServices();
@@ -143,7 +138,7 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || authDialog?.open) return;
+  if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
   if (servicesMenu.open) {
     const shouldRestoreFocus = servicesMenu.contains(document.activeElement);
     closeServices();
@@ -165,11 +160,11 @@ document.addEventListener("visibilitychange", () => {
 
 tick();
 
-const registrationForm = document.querySelector("#registration-form");
-if (registrationForm) {
-  const categorySelect = registrationForm.elements.customer_category;
-  const categoryFields = registrationForm.querySelectorAll("[data-category-field]");
-  const studyGroup = registrationForm.elements.study_group;
+const customerForm = document.querySelector("[data-customer-fields]");
+if (customerForm) {
+  const categorySelect = customerForm.elements.customer_category;
+  const categoryFields = customerForm.querySelectorAll("[data-category-field]");
+  const studyGroup = customerForm.elements.study_group;
 
   /** Показывает поля выбранной категории и отмечает обязательные */
   function updateCategoryFields() {

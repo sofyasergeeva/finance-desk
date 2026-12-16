@@ -130,9 +130,9 @@
                 <div class="header-panel account-menu-panel">
                   <p>{{ g.user.login }}</p>
                   <a class="secondary-button" href="{{ g.cabinet_url }}">Открыть кабинет</a>
-                  <a class="secondary-button" href="{{ url_for('accounts.password') }}">Сменить пароль</a>
+                  <a class="secondary-button" href="{{ url_for('accounts.profile') }}">Профиль</a>
                   <form method="post" action="{{ url_for('auth.logout') }}">
-                    <input type="hidden" name="csrf_token" value="{{ g.logout_csrf_token }}">
+                    <input type="hidden" name="csrf_token" value="{{ g.auth_csrf_token }}">
                     <button class="secondary-button" type="submit">Выйти</button>
                   </form>
                 </div>
@@ -147,19 +147,5 @@
 
     <main class="container{% block main_class %}{% endblock %}" id="main" tabindex="-1">{% block content %}{% endblock %}</main>
 
-    {% if not g.user %}
-      <dialog id="auth-dialog" aria-labelledby="auth-dialog-title">
-        <div class="dialog-header">
-          <h2 id="auth-dialog-title">Войдите, чтобы продолжить</h2>
-          <form method="dialog">
-            <button class="close-button" aria-label="Закрыть окно" autofocus>{{ icon('x') }}</button>
-          </form>
-        </div>
-        <div class="dialog-actions">
-          <a class="primary-button" href="{{ url_for('auth.login') }}">Войти</a>
-          <a class="secondary-button" href="{{ url_for('accounts.register') }}">Зарегистрироваться</a>
-        </div>
-      </dialog>
-    {% endif %}
   </body>
 </html>

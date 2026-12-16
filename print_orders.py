@@ -8,25 +8,25 @@ from tempfile import TemporaryDirectory
 from time import time
 
 import click
-from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, send_file, url_for
+from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, url_for
 from flask.cli import with_appcontext
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
 from auth import AUTH_CSRF_KEY, csrf_token, require_role, valid_csrf_token
-from database import CUSTOMER, DRAFT_ORDER, Order, OrderDocument, User, open_session
+from database import CUSTOMER, PRINT_KIND, Order, OrderDocument, OrderEvent, User, open_session, print_draft_id
+from orders import document_prices, render_saved_order
 from pdf_files import (
     MAX_DOCUMENTS, MAX_FILE_PAGES, MAX_FILE_SIZE, MAX_ORDER_PAGES, MAX_ORDER_SIZE, MAX_STORAGE_SIZE,
-    MIB, InvalidPdf, document_path, file_is_available, file_version, remove_file, stage_pdf,
+    MIB, InvalidPdf, document_path, file_is_available, file_version, remove_file, send_pdf, stage_pdf,
     sync_upload_directory, upload_directory,
 )
 from print_pricing import DEFAULT_SETTINGS, MAX_COPIES, PAGE_RANGE_LENGTH, PRINT_OPTIONS, calculate_print, quote_key
-from tariffs import format_price, public_price_list, read_tariffs
+from tariffs import public_price_list, read_tariffs
 
 printing = Blueprint("printing", __name__, url_prefix="/cabinet/customer/print")
-PRINT_KIND = "print"
 UPLOAD_LOCK = 1
-STEPS = (("documents", "Документы"), ("parameters", "Параметры"), ("review", "Подтверждение"))
+STEPS = (("documents", "Документы"), ("parameters", "Параметры"), ("review", "Проверка"))
 
 
 def owned_print_orders():
@@ -132,13 +132,8 @@ def save_document_fields(order, settings, quote):
         order.version += 1
 
 
-def document_prices(quote):
-    """Форматирует цены рассчитанных документов для списка PDF"""
-    return {item["id"]: f"{format_price(item['total'])} ₽" for item in quote["documents"]} if quote else {}
-
-
 def render_order(order, step, *, fields=None, quote=None, errors=None, status=200,
-                 settings=None, problems=None, selected=None, tariffs=None):
+                 settings=None, problems=None, selected=None, tariffs=None, replacement=None):
     """Показывает шаг заказа с полями формы и кодом ответа"""
     return render_template(
         "print_order.html", order=order, step=step, steps=STEPS,
@@ -150,6 +145,7 @@ def render_order(order, step, *, fields=None, quote=None, errors=None, status=20
         options=PRINT_OPTIONS, csrf_token=csrf_token(AUTH_CSRF_KEY), max_copies=MAX_COPIES,
         range_length=PAGE_RANGE_LENGTH, max_files=MAX_DOCUMENTS, max_file_size=MAX_FILE_SIZE // MIB,
         max_order_size=MAX_ORDER_SIZE // MIB, max_pages=MAX_FILE_PAGES,
+        replacement=replacement,
         **({"public_prices": public_price_list(tariffs)} if tariffs is not None else {}),
     ), status
 
@@ -171,6 +167,9 @@ def check_print_form():
 @printing.errorhandler(409)
 def draft_changed(error):
     """Объясняет конфликт редактирования черновика"""
+    if request.endpoint == "printing.upload":
+        flash("Черновик изменился. Проверьте текущий список PDF", "print-error")
+        return redirect(url_for("printing.documents", order_id=request.view_args["order_id"]), code=303)
     return render_template(
         "error.html", title="Черновик изменился", message="Откройте актуальный заказ в кабинете",
     ), error.code
@@ -191,12 +190,7 @@ def start():
     """Создает черновик печати или открывает существующий"""
     with open_session() as db, db.begin():
         db.scalar(select(User.id).where(User.id == g.user.id).with_for_update())
-        order = db.scalar(owned_print_orders().where(DRAFT_ORDER).with_for_update())
-        if order is None:
-            order = Order(customer_id=g.user.id, kind=PRINT_KIND)
-            db.add(order)
-            db.flush()
-        return redirect(url_for("printing.documents", order_id=order.id), code=303)
+        return redirect(url_for("printing.documents", order_id=print_draft_id(db, g.user.id)), code=303)
 
 
 @printing.get("/<int:order_id>")
@@ -208,18 +202,20 @@ def detail(order_id):
         if order.status == "draft":
             step = "review" if order.documents and all(doc.settings is not None for doc in order.documents) else "documents"
             return redirect(url_for(f"printing.{step}", order_id=order_id))
-        return render_order(order, "detail", settings=document_fields(order), quote=order.price)
+        return render_saved_order(db, order)
 
 
 @printing.get("/<int:order_id>/documents")
 @require_role(CUSTOMER)
 def documents(order_id):
-    """Показывает документы черновика по номеру заказа"""
+    """Показывает документы черновика и форму замены по номеру PDF"""
     with open_session() as db:
         order = find_order(db, order_id)
         if order.status != "draft":
             return redirect(url_for("printing.detail", order_id=order_id))
-        return render_order(order, "documents")
+        document_id = request.args.get("replace", type=int)
+        replacement = find_document(order, document_id) if document_id is not None else None
+        return render_order(order, "documents", replacement=replacement)
 
 
 def attach_documents(db, order, staged, replacing, discard):
@@ -302,6 +298,7 @@ def upload(order_id, document_id):
                     discard.pop_all()
             if saved and retired_key:
                 remove_file(document_path(retired_key))
+                flash("PDF заменен", "print-saved")
     except OSError:
         flash("Не удалось записать PDF. Попробуйте снова", "print-error")
     return redirect(target, code=303)
@@ -335,16 +332,7 @@ def remove(order_id, document_id):
 def download(order_id, document_id):
     """Выдает указанный PDF владельцу заказа как вложение"""
     with open_session() as db:
-        document = find_document(find_order(db, order_id), document_id)
-        if not file_is_available(document.file_key, document.size):
-            abort(404)
-        try:
-            return send_file(
-                document_path(document.file_key), as_attachment=True, download_name=document.name,
-                mimetype="application/pdf", conditional=False, etag=False,
-            )
-        except FileNotFoundError:
-            abort(404)
+        return send_pdf(find_document(find_order(db, order_id), document_id))
 
 
 @printing.route("/<int:order_id>/parameters", methods=["GET", "POST"])
@@ -441,7 +429,7 @@ def review(order_id):
             return redirect(url_for("printing.parameters", order_id=order_id, document_id=next(iter(problems))), code=303)
         if not saving:
             return render_order(order, "review", settings=settings, quote=quote, tariffs=tariffs,
-                                fields={"customer_name": order.customer_name, "comment": order.comment})
+                                fields={"customer_name": order.customer_name or g.user.name or "", "comment": order.comment})
 
         name = " ".join(request.form.get("customer_name", "").split())
         comment = request.form.get("comment", "").strip()
@@ -450,7 +438,7 @@ def review(order_id):
         confirming = action == "confirm"
         stale = order.version != request.form.get("version", type=int)
         if stale and request.form.get("original_name") == name:
-            name = order.customer_name
+            name = order.customer_name or g.user.name or ""
         if stale and request.form.get("original_comment") == comment:
             comment = order.comment
         errors = {}
@@ -484,6 +472,9 @@ def review(order_id):
         order.price = quote
         order.submitted_at = int(time())
         order.status = "new"
+        db.add(OrderEvent(
+            order_id=order.id, actor_id=g.user.id, action="submitted", occurred_at=order.submitted_at,
+        ))
         return redirect(url_for("printing.detail", order_id=order_id), code=303)
 
 

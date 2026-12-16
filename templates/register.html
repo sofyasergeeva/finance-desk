@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "form_fields.html" import field, login_field, new_password_fields with context %}
+{% from "form_fields.html" import customer_fields, login_field, new_password_fields with context %}
 {% block title %}Регистрация · ОКЭИ ПЕЧАТЬ{% endblock %}
 {% block main_class %} account-main auth-main{% endblock %}
 
@@ -11,40 +11,26 @@
     {% elif invalid_token %}
       <div class="account-feedback">
         <p class="form-error" role="alert">Не удалось подтвердить отправку формы. Заполните ее заново</p>
-        {{ nav_link(url_for('accounts.register'), "К регистрации", back=true) }}
+        {{ nav_link(url_for('accounts.register', purpose=purpose), "К регистрации", back=true) }}
       </div>
     {% else %}
       {% set messages = get_flashed_messages(category_filter=["registration"]) %}
       {% if messages %}
         <div class="account-feedback">
           <p role="status">{{ messages[0] }}</p>
-          <a class="primary-button" href="{{ url_for('auth.login') }}">Войти</a>
+          <a class="primary-button" href="{{ url_for('auth.login', purpose=purpose) }}">Войти</a>
         </div>
       {% else %}
-        <form class="account-form" id="registration-form" method="post" action="{{ url_for('accounts.register') }}">
+        <form class="account-form" data-customer-fields method="post" action="{{ url_for('accounts.register', purpose=purpose) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           {{ login_field(show_hint=true) }}
 
-          <div class="form-field">
-            <label for="customer_category">Категория</label>
-            <select id="customer_category" name="customer_category" required
-              {% if errors.get("customer_category") %}aria-invalid="true" aria-describedby="category-error"{% endif %}>
-              <option value="">Выберите категорию</option>
-              {% for value, label in categories.items() %}
-                <option value="{{ value }}"{% if fields.get("customer_category") == value %} selected{% endif %}>{{ label }}</option>
-              {% endfor %}
-            </select>
-            {% if errors.get("customer_category") %}
-              <p class="form-error" id="category-error">{{ errors["customer_category"] }}</p>
-            {% endif %}
-          </div>
-
-          {{ field("study_group", "Учебная группа", required=true, category="student", placeholder="3ПК1") }}
-          {{ field("category_details", "Уточните категорию (необязательно)", category="other") }}
+          {{ customer_fields(categories) }}
           {{ new_password_fields(password_hint, "Пароль") }}
 
           <button class="primary-button" type="submit">Зарегистрироваться</button>
         </form>
+        <p class="account-prompt">Уже есть аккаунт? {{ nav_link(url_for('auth.login', purpose=purpose), "Войти") }}</p>
       {% endif %}
     {% endif %}
   </section>

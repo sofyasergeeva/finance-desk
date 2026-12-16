@@ -1,0 +1,11 @@
+{# Показывает этапы и текущий шаг заказа #}
+{% macro progress(steps, current, cancelled=false, compact=false) %}
+  <ol class="order-progress-track{% if compact %} compact-track{% endif %}" aria-label="Этапы заказа">
+    {% for step in steps %}
+      <li{% if not cancelled and loop.index0 == current %} aria-current="step"{% endif %}
+          {% if loop.index0 < current or (cancelled and loop.index0 == current) %} class="step-done"{% endif %}>
+        <span>{{ step }}</span>
+      </li>
+    {% endfor %}
+  </ol>
+{% endmacro %}

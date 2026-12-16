@@ -41,6 +41,13 @@
     {% elif errors %}
       <p class="form-error" role="alert">Введите цены больше нуля. До {{ price_digits }} цифр в рублях и до двух знаков после запятой</p>
     {% endif %}
+    {% if errors %}
+      <ul class="tariff-feedback form-error">
+        {% for code, error in errors.items() %}
+          <li><a href="#{{ code }}">{{ 'Цена обновилась' if code in conflicts else 'Проверить цену' }} · {{ tariff_labels[code] }}</a></li>
+        {% endfor %}
+      </ul>
+    {% endif %}
     <div class="tariff-groups">
       <div class="tariff-column">
         <section class="tariff-group print-tariffs" aria-labelledby="print-tariffs-title">

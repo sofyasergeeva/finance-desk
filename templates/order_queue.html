@@ -1,0 +1,147 @@
+{% extends "admin.html" if g.user.role == "admin" else "base.html" %}
+{% from "order_progress.html" import progress %}
+
+{% block title %}{{ 'Заказы' if staff else 'Мои заказы' }} · ОКЭИ ПЕЧАТЬ{% endblock %}
+{% block main_class %}{% if g.user.role == "admin" %}{{ super() }}{% else %} print-main{% endif %} cabinet-orders{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='orders.js') }}" defer></script>{% endblock %}
+{% block admin_title %}{% endblock %}
+
+{% macro queue_content() %}
+  <section class="queue" data-order-list aria-labelledby="queue-title">
+    <div class="print-heading">
+      {% if g.user.role == "admin" %}<h1 id="queue-title">Заказы</h1>
+      {% elif staff %}<h1 id="queue-title">Очередь заказов</h1>
+      {% else %}<h1 id="queue-title">Мои заказы</h1>{% endif %}
+      {% if not staff and not draft %}
+        <form method="post" action="{{ url_for('printing.start') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="primary-button">{{ icon('printer') }} Заказать печать</button>
+        </form>
+      {% endif %}
+    </div>
+
+    {% if draft %}
+      <section class="print-panel draft-panel" aria-labelledby="draft-title">
+        <div>
+          <h2 id="draft-title">Черновик печати</h2>
+          <p class="form-hint">{% if draft.documents %}Файлов: {{ draft.documents | length }}{% else %}Готов к загрузке PDF{% endif %}</p>
+        </div>
+        <a class="primary-button" href="{{ url_for('printing.detail', order_id=draft.id) }}">Продолжить оформление</a>
+      </section>
+    {% endif %}
+
+    <div id="order-filters" class="queue-tools">
+      <nav class="queue-filters" aria-label="Разделы заказов">
+        {% for value, label in tabs.items() %}
+          {% set keep_status = value == 'all' or (value == 'history') == (filters.status in ('issued', 'cancelled')) %}
+          <a class="nav-link" data-order-filter href="{{ url_for(queue_url, scope=value, q=filters.q or none,
+            status=filters.status if filters.status and keep_status else none,
+            from_date=filters.from_date or none, to_date=filters.to_date or none) }}"
+            {% if value == scope %} aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+      </nav>
+      <form class="queue-search" data-order-filter method="get" action="{{ url_for(queue_url) }}" role="search">
+        <input type="hidden" name="scope" value="{{ scope }}">
+        <input name="q" type="search" value="{{ filters.q }}" maxlength="100"
+          aria-label="{{ 'Поиск по номеру, имени, логину или группе' if staff else 'Поиск по номеру заказа' }}"
+          placeholder="{{ 'Номер, имя, логин или группа' if staff else 'Номер заказа' }}">
+        <button class="secondary-button" type="submit">Найти</button>
+        {% set filter_count = (filters.status != '')|int + (filters.from_date != '' or filters.to_date != '')|int %}
+        <details class="queue-refine"{% if error and filter_count %} open{% endif %}>
+          <summary class="nav-link">Фильтры {{ icon('chevron-down') }}</summary>
+          <div class="queue-fields">
+            <label>
+              Статус
+              <select name="status">
+                <option value="">Любой</option>
+                {% for value, label in order_statuses.items()
+                  if scope == 'all' or (scope == 'history') == (value in ('issued', 'cancelled')) %}
+                  <option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <label>Дата с<input type="date" name="from_date" value="{{ filters.from_date }}"></label>
+            <label>Дата по<input type="date" name="to_date" value="{{ filters.to_date }}"></label>
+            <button class="secondary-button" type="submit">Применить</button>
+          </div>
+        </details>
+        {% if search_active %}
+          <div class="queue-applied">
+            {% if filter_count %}
+              <span>{{ order_statuses.get(filters.status, '') }}{% if filters.status and (filters.from_date or filters.to_date) %} · {% endif %}{% if filters.from_date %}с {{ filters.from_date }}{% endif %}{% if filters.to_date %} по {{ filters.to_date }}{% endif %}</span>
+            {% endif %}
+            <a class="nav-link" data-order-filter href="{{ url_for(queue_url, scope=scope) }}">Сбросить</a>
+          </div>
+        {% endif %}
+      </form>
+    </div>
+
+    <div id="queue-results" data-order-live class="queue-results">
+      <p class="queue-feedback" role="status"{% if error %} data-error{% endif %}>{% if error %}{{ error }}
+        {% elif not rows %}{{ 'По этим условиям заказов нет' if search_active else 'В этом разделе пока нет заказов' }}
+        {% else %}{{ 'Найдено на странице' if search_active else 'Заказов на странице' }}: {{ rows | length }}{% endif %}
+      </p>
+      {% if rows %}
+        <div class="order-table{% if staff %} staff-orders{% endif %}" role="table" aria-label="Список заказов">
+          <div class="order-row order-columns" role="row">
+            <span role="columnheader">Заказ</span>
+            {% if staff %}<span role="columnheader">Заказчик</span>{% endif %}
+            <span role="columnheader">Статус</span>
+            {% if staff %}<span role="columnheader">Ответственный</span>{% endif %}
+            <span role="columnheader">Стоимость</span>
+          </div>
+          <div role="rowgroup">
+            {% for order, info in rows %}
+              {% set detail = 'orders.detail' if staff else 'printing.detail' %}
+              <div class="order-row" role="row" data-order-id="{{ order.id }}">
+                <div role="cell">
+                  <a class="order-number" href="{{ url_for(detail, order_id=order.id, scope=scope, q=filters.q or none,
+                    status=filters.status or none, from_date=filters.from_date or none, to_date=filters.to_date or none,
+                    page=page if page > 1 else none) }}">Печать PDF № {{ order.id }}</a>
+                  <small>{{ order.submitted_at | order_date }}{% if not staff %} · PDF: {{ info }}{% endif %}</small>
+                </div>
+                {% if staff %}
+                  <div class="order-owner" role="cell">
+                    <strong>{{ order.customer_name or 'Заказчик' }}</strong>
+                    <small>{{ info }}{% if order.study_group %} · {{ order.study_group }}{% endif %}</small>
+                  </div>
+                {% endif %}
+                <div class="order-row-state" role="cell">
+                  <span class="order-status" data-status="{{ order.status }}">{{ order_statuses[order.status] }}</span>
+                  {% if not staff and replies.get(order.id) is sameas false %}<small class="order-unread">Нужен ваш ответ</small>
+                  {% elif staff and replies.get(order.id) %}<small class="order-unread">{{ 'Можно продолжить' if order.assignee_id == g.user.id else 'Заказчик ответил' }}</small>
+                  {% elif order.id in unread %}<small class="order-unread">Новые сообщения</small>{% endif %}
+                  {% if not staff and order.status in ('new', 'in_progress', 'waiting', 'ready') %}
+                    {{ progress(progress_steps, progress_index[order.status], compact=true) }}
+                  {% endif %}
+                </div>
+                {% if staff %}
+                  <div class="order-row-assignee" role="cell">
+                    <span>{{ (order.assignee.name or order.assignee.login) if order.assignee else 'Свободен' }}</span>
+                    {% if order.assignee and order.assignee.access_state != 'active' and order.status not in ('issued', 'cancelled') %}
+                      <small class="order-handoff">Требуется передача</small>
+                    {% endif %}
+                  </div>
+                {% endif %}
+                <strong class="order-amount" role="cell">{{ order.price.total | rubles }} ₽</strong>
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+      {% endif %}
+      {% if page > 1 or has_next %}
+        <nav class="queue-pages" aria-label="Страницы заказов">
+          {% for number, label in ((page-1, 'Предыдущая страница'), (page+1, 'Следующая страница'))
+            if (number >= 1 and number < page) or (number > page and has_next) %}
+            <a class="nav-link" data-order-filter href="{{ url_for(queue_url, page=number, **filters) }}">{{ label }}</a>
+          {% endfor %}
+        </nav>
+      {% endif %}
+    </div>
+  </section>
+{% endmacro %}
+
+{% block content %}
+  {% if g.user.role == "admin" %}{{ super() }}{% else %}{{ queue_content() }}{% endif %}
+{% endblock %}
+{% block admin_content %}{{ queue_content() }}{% endblock %}

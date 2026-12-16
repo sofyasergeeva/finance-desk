@@ -1,10 +1,55 @@
+const replaceDialog = document.getElementById("replace-dialog");
+if (replaceDialog?.showModal) {
+  const form = replaceDialog.querySelector(".pdf-upload");
+  for (const link of document.querySelectorAll("[data-replace-url]")) {
+    link.setAttribute("aria-haspopup", "dialog");
+    link.addEventListener("click", event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      form.reset();
+      form.action = link.dataset.replaceUrl;
+      replaceDialog.querySelector("[data-replace-current]").textContent = link.dataset.replaceName;
+      replaceDialog.showModal();
+      form.elements.pdf.focus();
+    });
+  }
+}
+
 for (const form of document.querySelectorAll(".pdf-upload")) {
   const input = form.elements.pdf;
   const status = form.querySelector("[data-upload-status]");
-  form.addEventListener("submit", () => {
+  const submit = form.querySelector("button[type=submit]");
+  const adding = form.hasAttribute("data-add-pdf");
+  form.setAttribute("data-pdf-picker", "");
+  form.querySelector("label").classList.add("secondary-button");
+  submit.hidden = adding;
+  submit.disabled = !adding;
+
+  /** Показывает выбранный PDF или отправляет новые файлы на проверку */
+  function showSelection() {
+    const file = input.files[0];
+    if (adding) {
+      if (file) form.requestSubmit();
+      return;
+    }
+    submit.disabled = !file;
+    status.textContent = file?.name ?? "";
+    status.hidden = !file;
+  }
+
+  input.addEventListener("change", showSelection);
+  form.addEventListener("reset", () => {
+    submit.disabled = !adding;
+    status.hidden = true;
+  });
+  form.addEventListener("submit", event => {
+    if (submit.disabled) {
+      event.preventDefault();
+      return;
+    }
     status.hidden = false;
     status.textContent = "Проверяем PDF…";
-    form.querySelector("button[type=submit]").disabled = true;
+    submit.disabled = true;
   });
   form.addEventListener("dragover", (event) => {
     if (!event.dataTransfer.types.includes("Files")) return;
@@ -24,13 +69,13 @@ for (const form of document.querySelectorAll(".pdf-upload")) {
       return;
     }
     input.files = event.dataTransfer.files;
-    status.textContent = `Выбрано файлов: ${input.files.length}`;
-    status.hidden = false;
+    showSelection();
   });
 }
 
 const priceForm = document.querySelector("[data-price-preview]");
 const total = document.querySelector("[data-print-total]");
+const priceAmount = document.querySelector("[data-price-amount]");
 const priceStatus = document.querySelector("[data-price-status]");
 const settings = priceForm ? JSON.parse(priceForm.elements.document_settings.value) : {};
 let problems = priceForm ? JSON.parse(priceForm.dataset.documentProblems) : {};
@@ -81,6 +126,7 @@ async function updatePrice(signal) {
     });
     if (signal.aborted) return;
     if (response.status === 409) {
+      if (priceAmount) priceAmount.textContent = "";
       total.textContent = "Черновик изменился. Сохраните параметры, чтобы сверить их с текущей версией";
       return;
     }
@@ -90,6 +136,7 @@ async function updatePrice(signal) {
     const expanded = total.querySelector("details")?.open;
     const focused = total.contains(document.activeElement);
     total.innerHTML = result.summary;
+    if (priceAmount) priceAmount.textContent = total.querySelector(".print-total strong")?.textContent ?? "";
     problems = result.problems;
     for (const button of documentOptions) {
       const amount = button.querySelector("[data-document-price]");
@@ -100,7 +147,10 @@ async function updatePrice(signal) {
     if (expanded) total.querySelector("details")?.setAttribute("open", "");
     if (focused) total.querySelector("summary")?.focus({preventScroll: true});
   } catch (error) {
-    if (error.name !== "AbortError") total.textContent = "Расчет недоступен. Сохраните параметры или обновите страницу";
+    if (error.name !== "AbortError") {
+      if (priceAmount) priceAmount.textContent = "";
+      total.textContent = "Расчет недоступен. Сохраните параметры или обновите страницу";
+    }
   } finally {
     if (!signal.aborted) {
       total.removeAttribute("aria-busy");
