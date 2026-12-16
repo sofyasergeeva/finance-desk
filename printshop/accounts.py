@@ -106,6 +106,14 @@ def customer_details(form):
     return fields, group, errors
 
 
+def validate_name(value, *, required=True):
+    """Возвращает нормализованное имя value и ошибку, required требует непустое имя"""
+    name = " ".join(value.split())
+    if len(name) > 100 or (name and not name.isprintable()) or (required and not name):
+        return name, "Введите имя от 1 до 100 символов"
+    return name, None
+
+
 @accounts.route("/cabinet/profile", methods=["GET", "POST"])
 @require_role(CUSTOMER, WORKER, ADMIN)
 def profile():
@@ -117,10 +125,9 @@ def profile():
     if request.method == "POST":
         if not valid_csrf_token(AUTH_CSRF_KEY):
             abort(400)
-        name = " ".join(request.form.get("name", "").split())
-        fields["name"] = name
-        if not 1 <= len(name) <= 100 or not name.isprintable():
-            errors["name"] = "Введите имя от 1 до 100 символов"
+        fields["name"], name_error = validate_name(request.form.get("name", ""))
+        if name_error:
+            errors["name"] = name_error
         if user.role == CUSTOMER:
             details, group, detail_errors = customer_details(request.form)
             fields.update(details)
@@ -128,7 +135,7 @@ def profile():
         if not errors:
             with open_session() as db, db.begin():
                 account = lock_account(db, write=True)
-                account.name = name
+                account.name = fields["name"]
                 if user.role == CUSTOMER:
                     account.customer_category = fields["customer_category"]
                     account.study_group = group
@@ -336,6 +343,9 @@ def register():
             return render_template("register.html", invalid_token=True, purpose=purpose), 400
 
         fields, group, errors = customer_details(request.form)
+        fields["name"], name_error = validate_name(request.form.get("name", ""))
+        if name_error:
+            errors["name"] = name_error
         fields["login"] = request.form.get("login", "").strip()
         password = request.form.get("password", "")
         password_repeat = request.form.get("password_repeat", "")
@@ -344,6 +354,7 @@ def register():
         if not errors:
             user = User(
                 login=fields["login"].lower(),
+                name=fields["name"],
                 role=CUSTOMER,
                 customer_category=fields["customer_category"],
                 study_group=group,

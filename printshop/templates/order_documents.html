@@ -1,8 +1,12 @@
-{% macro file_info(document, pages, icon) %}
+{% macro file_info(document, pages, icon, missing=false) %}
   <span class="order-file-icon">{{ icon('file-text') }}</span>
   <span>
-    <a class="nav-link" href="{{ url_for('orders.download' if staff else 'printing.download', order_id=order.id, document_id=document.id) }}">{{ document.name }}</a>
-    <small>{{ pages }}</small>
+    {% if missing %}
+      <strong>{{ document.name }}</strong><small>PDF недоступен. Загрузите файл заново или удалите его из черновика</small>
+    {% else %}
+      <a class="nav-link" href="{{ url_for('orders.download' if staff else 'printing.download', order_id=order.id, document_id=document.id) }}">{{ document.name }}</a>
+      <small>{{ pages }}</small>
+    {% endif %}
   </span>
 {% endmacro %}
 

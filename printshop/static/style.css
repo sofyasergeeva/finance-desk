@@ -821,7 +821,6 @@ dialog::backdrop { background: #050a11bd; }
 .order-detail-total { font-size: clamp(20px, 4vw, 32px); }
 .order-overview, .order-layout { display: grid; gap: 16px; align-items: start; }
 .order-overview { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); background: var(--surface); }
-.order-overview:has(.order-progress[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .order-overview > .order-progress { margin: 0; padding-inline-start: 16px; border-inline-start: 1px solid var(--line); }
 .order-progress > * + * { margin-top: 8px; }
 .order-current { font-size: clamp(20px, 4vw, 28px); }
@@ -1124,6 +1123,34 @@ html { scrollbar-gutter: stable; }
 
 .tariff-actions .primary-button { width: auto; }
 .tariff-feedback { color: var(--success); }
+
+.report-toolbar, .report-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.report-toolbar { justify-content: space-between; }
+.report-controls > a { align-self: center; }
+.report-views { justify-content: start; }
+.report-section { display: grid; gap: 10px; min-width: 0; }
+.report-title p, .report-table thead { color: var(--muted); }
+.report-scroll { max-width: 100%; overflow-x: auto; }
+.report-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.report-table :is(th, td) { padding: 8px; border-bottom: 1px solid var(--line); text-align: start; }
+.report-table th { font-weight: 600; }
+
+@media print {
+  body:has(.report-main) { color: #000; background: #fff; }
+  body:has(.report-main) :is(.site-header, .skip-link) { display: none; }
+  .report-main { width: 100%; padding: 0; }
+  .report-main :is(.admin-nav, .report-toolbar, h1) { display: none; }
+  .report-main .admin-content::before, .report-main .admin-content::after { display: none; }
+  .report-main :is(.form-hint, .report-title p, .report-table thead) { color: #333; }
+  .report-main :is(th, td) { border-color: #aaa; }
+  .report-section h2 { break-after: avoid; }
+  .report-table tr { break-inside: avoid; }
+}
 
 .staff-heading {
   display: flex;

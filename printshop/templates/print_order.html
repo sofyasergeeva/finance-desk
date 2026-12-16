@@ -106,7 +106,7 @@
             {% for document in order.documents %}
               <li class="print-file">
                 <div class="print-file-info">
-                  {{ file_info(document, 'Страниц: ' ~ document.pages, icon) }}
+                  {{ file_info(document, 'Страниц: ' ~ document.pages, icon, document.id in missing_files) }}
                 </div>
                 <div class="file-actions">
                   <a class="nav-link" href="{{ url_for('printing.documents', order_id=order.id, replace=document.id) }}"
@@ -131,7 +131,7 @@
             </dialog>
           {% endif %}
         {% endif %}
-        {% if order.documents %}
+        {% if order.documents and not missing_files %}
           <div class="print-actions">
             <a class="primary-button" href="{{ url_for('printing.parameters', order_id=order.id) }}">К параметрам</a>
           </div>

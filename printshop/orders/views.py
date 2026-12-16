@@ -203,6 +203,8 @@ def render_saved_order(db, order, *, error=None, status=200):
     if awaiting_reply:
         actions = tuple(action for action in actions if action != "resume")
     next_step = NEXT_STEP.get(order.status)
+    if order.status == "in_progress" and order.started_at is None:
+        next_step = "Сотрудник проверяет документы и параметры печати"
     if order.status == "waiting":
         if staff:
             next_step = "Ждем ответ заказчика" if awaiting_reply else "Заказчик ответил"

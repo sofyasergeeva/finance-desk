@@ -5,7 +5,7 @@ from time import time
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
 from sqlalchemy import select
 
-from .accounts import change_worker_access, find_worker, login_error, save_worker
+from .accounts import change_worker_access, find_worker, login_error, save_worker, validate_name
 from .auth import AUTH_CSRF_KEY, csrf_token, lock_account, require_role, valid_csrf_token
 from .database import ADMIN, CUSTOMER, WORKER, User, open_session
 from .orders.views import render_queue
@@ -117,12 +117,12 @@ def staff_form(user_id=None):
             if not valid_csrf_token(AUTH_CSRF_KEY):
                 abort(400)
             fields = {
-                "name": request.form.get("name", "").strip(),
+                "name": request.form.get("name", ""),
                 "login": request.form.get("login", "").strip(),
             }
-            name = fields["name"]
-            if not 1 <= len(name) <= 100 or not name.isprintable():
-                errors["name"] = "Введите имя от 1 до 100 символов"
+            fields["name"], name_error = validate_name(fields["name"])
+            if name_error:
+                errors["name"] = name_error
             if error := login_error(fields["login"]):
                 errors["login"] = error
             if not errors:

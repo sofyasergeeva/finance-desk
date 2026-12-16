@@ -19,6 +19,7 @@ from .database import configure_database, open_session, prepare_schema
 from .orders.drafts import clean_print_files, printing
 from .orders.views import ORDER_STATUSES, order_date, orders
 from .price_list import TARIFF_GROUPS, format_price
+from .reports import reports
 from .tariffs import public_price_list, seed_tariffs
 
 SECRET_KEY_FILE = "secret_key"
@@ -130,6 +131,7 @@ def create_app(config=None, *, instance_path=None):
     app.register_blueprint(cabinet)
     app.register_blueprint(printing)
     app.register_blueprint(orders)
+    app.register_blueprint(reports)
     app.cli.add_command(init_db)
     app.cli.add_command(create_admin)
     app.cli.add_command(clean_print_files)

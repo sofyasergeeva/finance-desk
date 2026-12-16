@@ -225,3 +225,4 @@ if (customerForm) {
 }
 
 document.querySelector('main .account-form [aria-invalid="true"]')?.focus();
+document.querySelector("[data-print-page]")?.addEventListener("click", () => window.print());

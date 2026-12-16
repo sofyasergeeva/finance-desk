@@ -21,7 +21,8 @@
       {% for label, endpoint, subpages in (
         ('Сотрудники', 'cabinet.admin', ('cabinet.staff_form', 'cabinet.staff_access')),
         ('Тарифы', 'cabinet.tariffs', ()),
-        ('Заказы', 'orders.queue', ('orders.detail',))
+        ('Заказы', 'orders.queue', ('orders.detail',)),
+        ('Отчеты', 'reports.index', ())
       ) %}
         <a href="{{ url_for(endpoint) }}"
           {% if request.endpoint == endpoint %}aria-current="page"

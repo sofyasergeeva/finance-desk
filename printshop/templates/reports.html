@@ -1,0 +1,54 @@
+{% extends 'admin.html' %}
+{% block title %}Отчеты · ОКЭИ ПЕЧАТЬ{% endblock %}
+{% block main_class %}{{ super() }} report-main{% endblock %}
+
+{% block admin_content %}
+  {% if printing %}
+    <div class="report-toolbar report-controls">
+      {{ nav_link(url_for('reports.index', view=view, from_date=first, to_date=last), 'К отчету') }}
+      <button class="primary-button" type="button" data-print-page>Печать</button>
+    </div>
+    <section class="report-title"><h2>{{ views[view] }}</h2><p>{{ period }} · ОКЭИ ПЕЧАТЬ</p></section>
+  {% else %}
+    <nav class="admin-nav report-views" aria-label="Виды отчетов">
+      {% for key, label in views.items() %}
+        <a href="{{ url_for('reports.index', view=key, from_date=first, to_date=last) }}"{% if key == view %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <div class="report-toolbar">
+      <form class="report-controls" method="get" aria-label="Период отчета">
+        <input type="hidden" name="view" value="{{ view }}">
+        <div class="form-field"><label for="report-from">С даты</label><input id="report-from" type="date" name="from_date" value="{{ first }}" required></div>
+        <div class="form-field"><label for="report-to">По дату</label><input id="report-to" type="date" name="to_date" value="{{ last }}" required></div>
+        <button class="primary-button">Показать</button>
+      </form>
+      {% if not error %}
+        <div class="report-controls">
+          <a class="secondary-button" href="{{ url_for('reports.index', view=view, from_date=first, to_date=last, output='xlsx') }}">Скачать XLSX</a>
+          <a class="nav-link" href="{{ url_for('reports.index', view=view, from_date=first, to_date=last, output='print') }}">Печатная версия</a>
+        </div>
+      {% endif %}
+    </div>
+  {% endif %}
+  {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+  {% for title, headers, rows in tables %}
+    <section class="report-section" aria-labelledby="report-{{ loop.index }}">
+      <h2 id="report-{{ loop.index }}">{{ title }}</h2>
+      {% if rows %}
+        <div class="report-scroll" tabindex="0" role="region" aria-labelledby="report-{{ loop.index }}">
+          <table class="report-table" aria-labelledby="report-{{ loop.index }}">
+            <thead><tr>{% for header in headers %}<th scope="col">{{ header }}</th>{% endfor %}</tr></thead>
+            <tbody>
+              {% for row in rows %}
+                <tr>{% for value in row %}<td>{{ value | rubles if headers[loop.index0] == money else value }}</td>{% endfor %}</tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="form-hint">Нет данных</p>
+      {% endif %}
+    </section>
+  {% endfor %}
+  {% for note in notes %}<p class="form-hint">{{ note }}</p>{% endfor %}
+{% endblock %}

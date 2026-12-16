@@ -31,8 +31,7 @@
       <p class="order-status order-current" role="status" data-status="{{ order.status }}">{{ order_statuses[order.status] }}</p>
       {{ progress(progress_steps, progress_index.get(order.status, cancelled_step), order.status == 'cancelled') }}
     </div>
-      <section id="order-progress" data-order-live class="order-progress" aria-label="{{ 'Обработка заказа' if staff else 'Что дальше' }}"
-        {% if not staff and order.status in ('issued', 'cancelled') %} hidden{% endif %}>
+      <section id="order-progress" data-order-live class="order-progress" aria-label="{{ 'Обработка заказа' if staff else 'Что дальше' }}">
         {% if staff %}
           <p><span class="form-hint">Ответственный</span> <strong>{{ (order.assignee.name or order.assignee.login) if order.assignee else 'не назначен' }}</strong></p>
           {% if order.assignee and order.assignee.access_state != 'active' and order.status not in ('issued', 'cancelled') %}
@@ -50,6 +49,12 @@
         {% endif %}
         {% if not staff and order.status == 'ready' %}
           <p class="print-pickup">{{ icon('map-pin') }} <span>Чкалова, 11 · безналичная оплата при получении</span></p>
+        {% endif %}
+        {% if not staff and order.status in ('issued', 'cancelled') %}
+          <form method="post" action="{{ url_for('printing.repeat', order_id=order.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="primary-button">Повторить заказ</button>
+          </form>
         {% endif %}
 
         {% for action, label in (('accept', 'Взять в работу' if not order.assignee_id else 'Принять в работу'), ('start', 'Начать изготовление'), ('ready', 'Отметить готовность'), ('resume', 'Возобновить обработку')) if action in actions %}

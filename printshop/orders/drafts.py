@@ -18,13 +18,14 @@ from ..database import CUSTOMER, PRINT_KIND, Order, OrderDocument, OrderEvent, o
 from ..tariffs import public_price_list, read_tariffs
 from .pdf import (
     MAX_DOCUMENTS, MAX_FILE_PAGES, MAX_FILE_SIZE, MAX_ORDER_PAGES, MAX_ORDER_SIZE, MAX_STORAGE_SIZE,
-    MIB, InvalidPdf, document_path, file_is_available, file_version, remove_file, send_pdf, stage_pdf,
+    MIB, InvalidPdf, copy_pdf, document_path, file_is_available, file_version, remove_file, send_pdf, stage_pdf,
     sync_upload_directory, upload_directory,
 )
 from .pricing import (
     DEFAULT_SETTINGS, MAX_COPIES, PAGE_RANGE_LENGTH, PRINT_OPTIONS, calculate_print, quote_key,
 )
 from .views import document_prices, render_saved_order
+from .workflow import TERMINAL
 
 printing = Blueprint("printing", __name__, url_prefix="/cabinet/customer/print")
 UPLOAD_LOCK = 1
@@ -156,6 +157,8 @@ def render_order(order, step, *, fields=None, quote=None, errors=None, status=20
         range_length=PAGE_RANGE_LENGTH, max_files=MAX_DOCUMENTS, max_file_size=MAX_FILE_SIZE // MIB,
         max_order_size=MAX_ORDER_SIZE // MIB, max_pages=MAX_FILE_PAGES,
         replacement=replacement,
+        missing_files={doc.id for doc in order.documents if not file_is_available(doc.file_key, doc.size)}
+        if step == "documents" else set(),
         **({"public_prices": public_price_list(tariffs)} if tariffs is not None else {}),
     ), status
 
@@ -203,6 +206,45 @@ def start():
         return redirect(url_for("printing.documents", order_id=print_draft_id(db, account.id)), code=303)
 
 
+@printing.post("/<int:order_id>/repeat")
+@require_role(CUSTOMER)
+def repeat(order_id):
+    """Готовит новый черновик по закрытому заказу order_id и возвращает переход к PDF"""
+    with ExitStack() as discard, open_session() as db, db.begin():
+        account = lock_account(db, write=True)
+        source = find_order(db, order_id)
+        if source.status not in TERMINAL:
+            flash("Повторить можно выданный или отмененный заказ", "print-error")
+            return redirect(url_for("printing.detail", order_id=order_id), code=303)
+        existing = db.scalar(owned_print_orders().where(Order.status == "draft"))
+        if existing:
+            flash("У вас уже есть черновик. Завершите или удалите его перед повтором", "print-error")
+            return redirect(url_for("printing.documents", order_id=existing.id), code=303)
+        lock_uploads(db)
+        used = db.scalar(select(func.coalesce(func.sum(OrderDocument.size), 0)))
+        if used + sum(doc.size for doc in source.documents) > MAX_STORAGE_SIZE:
+            flash("Недостаточно места для копирования PDF. Обратитесь в типографию", "print-error")
+            return redirect(url_for("printing.detail", order_id=order_id), code=303)
+        draft = Order(customer_id=account.id, kind=PRINT_KIND)
+        try:
+            for doc in source.documents:
+                draft.documents.append(OrderDocument(
+                    file_key=copy_pdf(doc, discard), name=doc.name, size=doc.size, pages=doc.pages,
+                    page_range=doc.page_range, settings=doc.settings,
+                ))
+            if upload_directory().is_dir():
+                sync_upload_directory()
+        except OSError:
+            flash("Не удалось скопировать PDF. Попробуйте позже", "print-error")
+            return redirect(url_for("printing.detail", order_id=order_id), code=303)
+        db.add(draft)
+        db.flush()
+        # При неизвестном результате фиксации файлы проверит очистка хранилища
+        discard.pop_all()
+        flash("Черновик создан. Проверьте документы, параметры и актуальную цену", "print-saved")
+        return redirect(url_for("printing.documents", order_id=draft.id), code=303)
+
+
 @printing.get("/<int:order_id>")
 @require_role(CUSTOMER)
 def detail(order_id):
@@ -210,7 +252,8 @@ def detail(order_id):
     with open_session() as db:
         order = find_order(db, order_id)
         if order.status == "draft":
-            step = "review" if order.documents and all(doc.settings is not None for doc in order.documents) else "documents"
+            step = "review" if order.documents and all(doc.settings is not None and file_is_available(
+                doc.file_key, doc.size) for doc in order.documents) else "documents"
             return redirect(url_for(f"printing.{step}", order_id=order_id))
         return render_saved_order(db, order)
 
@@ -373,6 +416,8 @@ def parameters(order_id, preview=False):
             abort(409)
         if not order.documents:
             return redirect(url_for("printing.documents", order_id=order_id))
+        if request.method == "GET" and any(not file_is_available(doc.file_key, doc.size) for doc in order.documents):
+            return redirect(url_for("printing.documents", order_id=order_id))
 
         settings = document_fields(order)
         requested = (request.form if request.method == "POST" else request.args).get("document_id", type=int)
@@ -436,6 +481,8 @@ def review(order_id):
         account = lock_account(db) if saving else g.user
         if order.status != "draft":
             return redirect(url_for("printing.detail", order_id=order_id), code=303 if saving else 302)
+        if not saving and any(not file_is_available(doc.file_key, doc.size) for doc in order.documents):
+            return redirect(url_for("printing.documents", order_id=order_id))
         configured = [doc for doc in order.documents if doc.settings is not None]
         incomplete = not order.documents or len(configured) != len(order.documents)
         if incomplete and not saving:

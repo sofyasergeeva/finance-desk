@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "form_fields.html" import customer_fields, login_field, new_password_fields with context %}
+{% from "form_fields.html" import customer_fields, field, login_field, new_password_fields with context %}
 {% block title %}Регистрация · ОКЭИ ПЕЧАТЬ{% endblock %}
 {% block main_class %} account-main auth-main{% endblock %}
 
@@ -23,6 +23,7 @@
       {% else %}
         <form class="account-form" data-customer-fields method="post" action="{{ url_for('accounts.register', purpose=purpose) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          {{ field("name", "Имя", autocomplete="name", required=true, maxlength=100) }}
           {{ login_field(show_hint=true) }}
 
           {{ customer_fields(categories) }}

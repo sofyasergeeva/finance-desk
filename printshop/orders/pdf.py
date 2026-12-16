@@ -7,6 +7,7 @@ import sys
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+from shutil import copyfileobj
 from unicodedata import category
 from uuid import uuid4
 
@@ -62,6 +63,23 @@ def file_is_available(key, size):
     except OSError:
         return False
     return stat.S_ISREG(info.st_mode) and info.st_size == size
+
+
+def copy_pdf(document, discard):
+    """Возвращает новый ключ PDF документа, discard удаляет копию при сбое"""
+    key = uuid4().hex
+    if file_is_available(document.file_key, document.size):
+        try:
+            source = document_path(document.file_key).open("rb")
+        except FileNotFoundError:
+            return key
+        path = document_path(key)
+        with source, path.open("xb") as target:
+            discard.callback(remove_file, path)
+            copyfileobj(source, target)
+            target.flush()
+            os.fsync(target.fileno())
+    return key
 
 
 def send_pdf(document):
