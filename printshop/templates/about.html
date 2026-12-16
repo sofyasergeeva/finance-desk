@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}О курсовом проекте · ОКЭИ ПЕЧАТЬ{% endblock %}
+{% block content %}
+  <section class="error-page">
+    <h1>О курсовом проекте</h1>
+    {% include "project_info.html" %}
+    {{ nav_link(url_for('index'), "На главную", back=true) }}
+  </section>
+{% endblock %}

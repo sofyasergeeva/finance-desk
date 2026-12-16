@@ -17,7 +17,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#101923">
-    <meta name="description" content="Печать документов A4 и A3, переплет и футболки с принтом в Оренбурге">
+    <meta name="description" content="Печать документов A4 и A3 и переплет в Оренбурге">
     <title>{% block title %}ОКЭИ ПЕЧАТЬ — печать документов в Оренбурге{% endblock %}</title>
     <link rel="icon" href="{{ url_for('static', filename='images/logo.svg') }}" type="image/svg+xml">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
@@ -34,14 +34,13 @@
           <span>ОКЭИ <strong>ПЕЧАТЬ</strong></span>
         </a>
 
-        <nav aria-label="Основная навигация">
+        <nav class="site-nav" aria-label="Основная навигация">
           <details class="header-menu services-menu" id="services">
             <summary>Услуги {{ icon('chevron-down') }}</summary>
             <div class="header-panel services-panel">
               <ul class="service-types" role="list">
                 <li>{{ icon('printer') }} Печать документов A4 и A3</li>
                 <li>{{ icon('file-text') }} Брошюровка и переплет</li>
-                <li>{{ icon('shirt') }} Футболки с принтом</li>
               </ul>
               <details class="price-details">
                 <summary>{{ icon('receipt-text') }} Прайс {{ icon('chevron-down') }}</summary>
@@ -75,6 +74,7 @@
               </details>
             </div>
           </details>
+          <a class="header-link" href="{{ url_for('about') }}" data-about-link>О проекте</a>
         </nav>
 
         <div class="header-meta">
@@ -147,5 +147,12 @@
 
     <main class="container{% block main_class %}{% endblock %}" id="main" tabindex="-1">{% block content %}{% endblock %}</main>
 
+    <dialog id="about-dialog" aria-labelledby="about-title">
+      <div class="dialog-header">
+        <h2 id="about-title">О курсовом проекте</h2>
+        <form method="dialog"><button class="close-button" aria-label="Закрыть окно">{{ icon('x') }}</button></form>
+      </div>
+      {% include "project_info.html" %}
+    </dialog>
   </body>
 </html>

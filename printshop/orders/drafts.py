@@ -13,16 +13,18 @@ from flask.cli import with_appcontext
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
-from auth import AUTH_CSRF_KEY, csrf_token, require_role, valid_csrf_token
-from database import CUSTOMER, PRINT_KIND, Order, OrderDocument, OrderEvent, User, open_session, print_draft_id
-from orders import document_prices, render_saved_order
-from pdf_files import (
+from ..auth import AUTH_CSRF_KEY, csrf_token, lock_account, require_role, valid_csrf_token
+from ..database import CUSTOMER, PRINT_KIND, Order, OrderDocument, OrderEvent, open_session, print_draft_id
+from ..tariffs import public_price_list, read_tariffs
+from .pdf import (
     MAX_DOCUMENTS, MAX_FILE_PAGES, MAX_FILE_SIZE, MAX_ORDER_PAGES, MAX_ORDER_SIZE, MAX_STORAGE_SIZE,
     MIB, InvalidPdf, document_path, file_is_available, file_version, remove_file, send_pdf, stage_pdf,
     sync_upload_directory, upload_directory,
 )
-from print_pricing import DEFAULT_SETTINGS, MAX_COPIES, PAGE_RANGE_LENGTH, PRINT_OPTIONS, calculate_print, quote_key
-from tariffs import public_price_list, read_tariffs
+from .pricing import (
+    DEFAULT_SETTINGS, MAX_COPIES, PAGE_RANGE_LENGTH, PRINT_OPTIONS, calculate_print, quote_key,
+)
+from .views import document_prices, render_saved_order
 
 printing = Blueprint("printing", __name__, url_prefix="/cabinet/customer/print")
 UPLOAD_LOCK = 1
@@ -35,7 +37,7 @@ def owned_print_orders():
 
 
 def find_order(db, order_id, *, lock=False):
-    """Читает заказ по номеру, при lock блокирует его перед записью"""
+    """Возвращает из db заказ order_id текущего заказчика, при lock блокирует строку"""
     if not 1 <= order_id <= 2**63 - 1:
         abort(404)
     query = owned_print_orders().where(Order.id == order_id)
@@ -49,7 +51,7 @@ def find_order(db, order_id, *, lock=False):
 
 
 def find_document(order, document_id):
-    """Возвращает PDF по номеру документа в указанном заказе"""
+    """Возвращает документ document_id из заказа order или отвечает 404"""
     for document in order.documents:
         if document.id == document_id:
             return document
@@ -57,18 +59,18 @@ def find_document(order, document_id):
 
 
 def lock_uploads(db):
-    """Согласует проверку общего лимита, запись и очистку PDF"""
+    """Блокирует в db проверку общего лимита, запись и очистку PDF до конца транзакции"""
     db.execute(select(func.pg_advisory_xact_lock(UPLOAD_LOCK)))
 
 
 def check_draft(order):
-    """Проверяет состояние и версию черновика из формы"""
+    """Сверяет состояние и версию order с формой, при конфликте отвечает 409"""
     if order.status != "draft" or order.version != request.form.get("version", type=int):
         abort(409)
 
 
 def document_fields(order, *, original=False):
-    """Возвращает поля PDF, для исходной формы добавляет версию файла"""
+    """Возвращает настройки документов заказа order, при original добавляет версию файла"""
     return {
         doc.id: {
             **(doc.settings or DEFAULT_SETTINGS), "pages": doc.page_range,
@@ -79,7 +81,10 @@ def document_fields(order, *, original=False):
 
 
 def apply_submitted_fields(order, fields, selected, stale):
-    """Переносит правки PDF и отмечает замененные файлы"""
+    """Переносит правки документов order в fields и возвращает признак замены PDF
+
+    selected задает документ из видимой формы, stale указывает на устаревшие данные
+    """
     try:
         saved = loads(request.form.get("document_settings", "{}"))
         original = loads(request.form.get("original_settings", "{}")) if stale else {}
@@ -115,7 +120,7 @@ def apply_submitted_fields(order, fields, selected, stale):
 
 
 def save_document_fields(order, settings, quote):
-    """Сохраняет параметры черновика и меняет версию при правках"""
+    """Записывает settings документов order с нормализацией из quote и меняет версию при правках"""
     valid = {item["id"]: item for item in quote["documents"]}
     changed = False
     for document in order.documents:
@@ -134,7 +139,12 @@ def save_document_fields(order, settings, quote):
 
 def render_order(order, step, *, fields=None, quote=None, errors=None, status=200,
                  settings=None, problems=None, selected=None, tariffs=None, replacement=None):
-    """Показывает шаг заказа с полями формы и кодом ответа"""
+    """Возвращает шаг step для заказа order и код HTTP status
+
+    fields и errors задают поля и ошибки формы, quote и tariffs содержат расчет и цены
+    settings и problems передают настройки и ошибки PDF, selected задает выбранный PDF
+    replacement задает файл для формы замены
+    """
     return render_template(
         "print_order.html", order=order, step=step, steps=STEPS,
         fields=settings[selected] if step == "parameters" else fields or {},
@@ -166,7 +176,7 @@ def check_print_form():
 
 @printing.errorhandler(409)
 def draft_changed(error):
-    """Объясняет конфликт редактирования черновика"""
+    """Возвращает пояснение для конфликта error или открывает актуальный список PDF"""
     if request.endpoint == "printing.upload":
         flash("Черновик изменился. Проверьте текущий список PDF", "print-error")
         return redirect(url_for("printing.documents", order_id=request.view_args["order_id"]), code=303)
@@ -177,7 +187,7 @@ def draft_changed(error):
 
 @printing.errorhandler(413)
 def upload_too_large(error):
-    """Показывает ограничения загрузки при превышении лимита запроса"""
+    """Возвращает пояснение на шаге загрузки или исходный ответ error"""
     if request.endpoint == "printing.upload":
         flash(f"Загружайте до {MAX_DOCUMENTS} PDF объемом до {MAX_ORDER_SIZE // MIB} МБ за раз", "print-error")
         return redirect(url_for("printing.documents", order_id=request.view_args["order_id"]), code=303)
@@ -189,14 +199,14 @@ def upload_too_large(error):
 def start():
     """Создает черновик печати или открывает существующий"""
     with open_session() as db, db.begin():
-        db.scalar(select(User.id).where(User.id == g.user.id).with_for_update())
-        return redirect(url_for("printing.documents", order_id=print_draft_id(db, g.user.id)), code=303)
+        account = lock_account(db, write=True)
+        return redirect(url_for("printing.documents", order_id=print_draft_id(db, account.id)), code=303)
 
 
 @printing.get("/<int:order_id>")
 @require_role(CUSTOMER)
 def detail(order_id):
-    """Показывает оформленный заказ по номеру или открывает черновик"""
+    """Возвращает карточку оформленного заказа order_id или переход к черновику"""
     with open_session() as db:
         order = find_order(db, order_id)
         if order.status == "draft":
@@ -208,7 +218,7 @@ def detail(order_id):
 @printing.get("/<int:order_id>/documents")
 @require_role(CUSTOMER)
 def documents(order_id):
-    """Показывает документы черновика и форму замены по номеру PDF"""
+    """Возвращает список PDF черновика order_id или форму замены выбранного PDF"""
     with open_session() as db:
         order = find_order(db, order_id)
         if order.status != "draft":
@@ -219,7 +229,11 @@ def documents(order_id):
 
 
 def attach_documents(db, order, staged, replacing, discard):
-    """Сохраняет проверенные PDF, discard отменяет запись файлов при сбое"""
+    """Переносит проверенные PDF staged в хранилище и возвращает признак изменения order
+
+    db задает транзакцию, replacing содержит заменяемый документ
+    discard удаляет новые файлы при сбое до записи
+    """
     retained = [doc for doc in order.documents if doc != replacing]
     count = len(retained)
     original_version = order.version
@@ -258,7 +272,7 @@ def attach_documents(db, order, staged, replacing, discard):
 @printing.post("/<int:order_id>/upload/<int:document_id>")
 @require_role(CUSTOMER)
 def upload(order_id, document_id):
-    """Добавляет PDF к заказу или заменяет указанный документ"""
+    """Загружает PDF в order_id или заменяет document_id и возвращает переход к списку"""
     with open_session() as db:
         order = find_order(db, order_id)
         check_draft(order)
@@ -287,6 +301,7 @@ def upload(order_id, document_id):
             with open_session() as db, db.begin():
                 order = find_order(db, order_id, lock=True)
                 check_draft(order)
+                lock_account(db)
                 lock_uploads(db)
                 replacing = find_document(order, document_id) if document_id is not None else None
                 retired_key = replacing.file_key if replacing else None
@@ -308,10 +323,11 @@ def upload(order_id, document_id):
 @printing.post("/<int:order_id>/remove/<int:document_id>")
 @require_role(CUSTOMER)
 def remove(order_id, document_id):
-    """Удаляет выбранный PDF или черновик со всеми его документами"""
+    """Удаляет PDF document_id или весь черновик order_id, затем открывает список"""
     with open_session() as db, db.begin():
         order = find_order(db, order_id, lock=True)
         check_draft(order)
+        lock_account(db)
         if document_id is None:
             keys = [doc.file_key for doc in order.documents]
             db.delete(order)
@@ -330,7 +346,7 @@ def remove(order_id, document_id):
 @printing.get("/<int:order_id>/files/<int:document_id>")
 @require_role(CUSTOMER)
 def download(order_id, document_id):
-    """Выдает указанный PDF владельцу заказа как вложение"""
+    """Возвращает вложение PDF document_id владельцу заказа order_id"""
     with open_session() as db:
         return send_pdf(find_document(find_order(db, order_id), document_id))
 
@@ -339,10 +355,15 @@ def download(order_id, document_id):
 @printing.post("/<int:order_id>/preview", endpoint="preview", defaults={"preview": True})
 @require_role(CUSTOMER)
 def parameters(order_id, preview=False):
-    """Редактирует настройки PDF и рассчитывает заказ без изменения тарифов"""
+    """Обрабатывает настройки order_id и возвращает форму или переход к другому шагу
+
+    При preview возвращает расчет в JSON и не сохраняет правки
+    """
     with open_session() as db, db.begin():
         saving = request.method == "POST" and not preview
         order = find_order(db, order_id, lock=saving)
+        if saving:
+            lock_account(db)
         if order.status != "draft":
             if preview:
                 abort(409)
@@ -407,11 +428,12 @@ def parameters(order_id, preview=False):
 @printing.route("/<int:order_id>/review", methods=["GET", "POST"])
 @require_role(CUSTOMER)
 def review(order_id):
-    """Проверяет данные заказчика и подтверждает заказ по показанной цене"""
+    """Проверяет данные заказа order_id и возвращает форму или переход после сохранения"""
     with open_session() as db, db.begin():
         saving = request.method == "POST"
         action = request.form.get("action") if saving else None
         order = find_order(db, order_id, lock=saving)
+        account = lock_account(db) if saving else g.user
         if order.status != "draft":
             return redirect(url_for("printing.detail", order_id=order_id), code=303 if saving else 302)
         configured = [doc for doc in order.documents if doc.settings is not None]
@@ -468,7 +490,7 @@ def review(order_id):
         if action == "save":
             flash("Черновик сохранен", "print-saved")
             return redirect(url_for("printing.review", order_id=order_id), code=303)
-        order.study_group = g.user.study_group
+        order.study_group = account.study_group
         order.price = quote
         order.submitted_at = int(time())
         order.status = "new"

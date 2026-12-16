@@ -11,13 +11,14 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
+from .price_list import PRICE_RUBLE_DIGITS
+
 CUSTOMER = "customer"
 WORKER = "worker"
 ADMIN = "admin"
 ACTIVE = "active"
 PENDING = "pending"
 DISABLED = "disabled"
-PRICE_RUBLE_DIGITS = 9
 DRAFT_ORDER = text("status = 'draft'")
 PRINT_KIND = "print"
 SCHEMA_LOCK = 2
@@ -191,9 +192,9 @@ class OrderRead(Base):
 
 
 def configure_database(app):
-    """Настраивает подключение PostgreSQL для приложения"""
+    """Подключает PostgreSQL к приложению app и ограничивает ожидание соединения"""
     app.extensions["database"] = create_engine(
-        app.config["DATABASE_URL"], pool_pre_ping=True, hide_parameters=True
+        app.config["DATABASE_URL"], pool_pre_ping=True, pool_timeout=5, hide_parameters=True
     )
 
 
@@ -203,7 +204,7 @@ def open_session():
 
 
 def print_draft_id(db, customer_id):
-    """Возвращает номер черновика после блокировки строки заказчика"""
+    """Возвращает или создает в db черновик заказчика с ID customer_id после блокировки учетной записи"""
     order = db.scalar(select(Order).where(
         Order.customer_id == customer_id, Order.kind == PRINT_KIND, DRAFT_ORDER,
     ))
@@ -215,7 +216,7 @@ def print_draft_id(db, customer_id):
 
 
 def prepare_schema(connection):
-    """Создает или обновляет схему в переданном соединении"""
+    """Создает или обновляет схему в транзакции соединения connection"""
     connection.execute(select(func.pg_advisory_xact_lock(SCHEMA_LOCK)))
     config = Config()
     config.set_main_option("script_location", str(Path(__file__).with_name("migrations")))

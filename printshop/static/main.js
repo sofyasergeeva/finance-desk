@@ -16,7 +16,11 @@ const localClock = new Intl.DateTimeFormat("en-GB", {
 });
 let highlightedDay = -1;
 
-/** Возвращает время из строки графика в минутах от полуночи */
+/**
+ * Читает отметки времени из строки графика
+ * @param {Element} row Строка графика
+ * @returns {number[]} Минуты от полуночи
+ */
 function readHours(row) {
   return [...row.querySelectorAll("time")].map(({ dateTime }) => {
     const [hours, minutes] = dateTime.split(":").map(Number);
@@ -24,7 +28,11 @@ function readHours(row) {
   });
 }
 
-/** Переводит минуты от полуночи в формат ЧЧ:ММ */
+/**
+ * Форматирует время в ЧЧ:ММ
+ * @param {number} minutes Минуты от полуночи
+ * @returns {string} Время для графика
+ */
 function formatTime(minutes) {
   const hours = Math.floor(minutes / 60).toString().padStart(2, "0");
   const remainder = (minutes % 60).toString().padStart(2, "0");
@@ -33,7 +41,9 @@ function formatTime(minutes) {
 
 /**
  * Возвращает статус работы и время открытия или закрытия
- * day равен 0 для понедельника, minutes задает время от полуночи по Оренбургу
+ * @param {number} day Номер дня от понедельника с нуля
+ * @param {number} minutes Минуты от полуночи по Оренбургу
+ * @returns {{open: boolean, label: string, next: string}} Статус и время ближайшего изменения
  */
 function getWorkStatus(day, minutes) {
   const [start, end] = hoursByDay[day];
@@ -93,7 +103,19 @@ function tick() {
 const servicesMenu = document.querySelector("#services");
 const servicesToggle = servicesMenu.querySelector("summary");
 const accountMenu = document.querySelector("#account-menu");
+const aboutLink = document.querySelector("[data-about-link]");
+const aboutDialog = document.getElementById("about-dialog");
 let servicesHoverOnly = false;
+
+if (aboutDialog?.showModal) {
+  aboutLink.setAttribute("aria-haspopup", "dialog");
+  /** @param {MouseEvent} event Открывает окно при обычном переходе по ссылке */
+  aboutLink.addEventListener("click", event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    aboutDialog.showModal();
+  });
+}
 
 /** Закрывает меню услуг и сбрасывает признак наведения */
 function closeServices() {
@@ -178,7 +200,7 @@ if (customerForm) {
 
   /**
    * Переводит название группы в верхний регистр и сохраняет курсор
-   * event позволяет дождаться завершения ввода символа
+   * @param {InputEvent|CompositionEvent} [event] Событие ввода или его завершения
    */
   function uppercaseStudyGroup(event) {
     if (event?.isComposing) return;

@@ -70,7 +70,7 @@
         {{ service_group(*print_addons) }}
       </div>
       <div class="tariff-column">
-        {% for group, items in side_groups %}{{ service_group(group, items) }}{% endfor %}
+        {{ service_group(*in_person) }}
       </div>
     </div>
     <div class="tariff-actions">

@@ -11,13 +11,10 @@ RUN python -m pip install --no-cache-dir -r requirements.txt
 RUN useradd --system --user-group app \
     && install -d -m 0700 -o app -g app /app/instance
 
-COPY *.py ./
-COPY migrations/ ./migrations/
-COPY templates/ ./templates/
-COPY static/ ./static/
+COPY printshop/ ./printshop/
 
 USER app
 
 STOPSIGNAL SIGINT
 
-CMD ["python", "-m", "flask", "--app", "app", "run", "--host=0.0.0.0"]
+CMD ["python", "-m", "flask", "--app", "printshop.app", "run", "--host=0.0.0.0"]

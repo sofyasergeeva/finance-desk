@@ -5,7 +5,10 @@
   let marking = false;
   let acknowledged = "";
 
-  /** Отмечает переписку прочитанной до видимого сообщения */
+  /**
+   * Отмечает переписку прочитанной до видимого сообщения
+   * @param {Element} end Маркер последнего сообщения на странице
+   */
   async function markAsRead(end) {
     if (!end.isConnected || document.hidden || marking) return;
     const list = end.closest("[data-read-url]");
@@ -33,7 +36,10 @@
     }
   });
 
-  /** Наблюдает за последним сообщением и при необходимости прокручивает список */
+  /**
+   * Наблюдает за последним сообщением
+   * @param {boolean} scroll Прокрутить переписку к последнему сообщению
+   */
   function watchThread(scroll = false) {
     observer.disconnect();
     const list = document.querySelector("[data-read-url]");
@@ -43,7 +49,11 @@
     observer.observe(end);
   }
 
-  /** Обновляет карточку и сохраняет незавершенный ввод */
+  /**
+   * Обновляет карточку с сохранением незавершенного ввода
+   * @param {Element} current Открытая секция
+   * @param {Element} replacement Секция из ответа сервера
+   */
   function updateSection(current, replacement) {
     if (current.id === "order-state") {
       const state = current.querySelector(".order-current");
@@ -99,7 +109,11 @@
     }
   }
 
-  /** Сверяет строки по номеру заказа и сохраняет неизменившиеся элементы */
+  /**
+   * Сверяет строки по номеру заказа и сохраняет неизменившиеся элементы
+   * @param {Element} current Открытый список
+   * @param {Element} replacement Список из ответа сервера
+   */
   function updateResults(current, replacement) {
     const feedback = current.querySelector(".queue-feedback");
     const nextFeedback = replacement.querySelector(".queue-feedback");
@@ -141,7 +155,12 @@
     }
   }
 
-  /** Загружает выбранный список или обновляет текущую страницу */
+  /**
+   * Загружает выбранный список или обновляет текущую страницу
+   * @param {string|URL} [url] Адрес страницы, по умолчанию текущий
+   * @param {string} [navigation] Переход push или возврат history
+   * @param {string} [focus] Селектор элемента для восстановления фокуса
+   */
   async function refreshOrders(url, navigation, focus) {
     if (!navigation && (document.hidden || pending)) return;
     pending?.abort();

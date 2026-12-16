@@ -27,7 +27,11 @@ class InvalidPdf(ValueError):
 
 @dataclass(frozen=True)
 class StagedPdf:
-    """Хранит параметры проверенного файла до записи заказа"""
+    """Хранит проверенный PDF до записи заказа
+
+    key задает имя в хранилище, name отображаемое имя
+    size хранит размер в байтах, pages число страниц, path временный путь
+    """
 
     key: str
     name: str
@@ -42,17 +46,17 @@ def upload_directory():
 
 
 def document_path(key):
-    """Возвращает путь к PDF по внутреннему ключу"""
+    """Возвращает путь к PDF в хранилище по внутреннему key"""
     return upload_directory() / f"{key}.pdf"
 
 
 def file_version(key):
-    """Возвращает версию PDF для формы по внутреннему ключу"""
+    """Возвращает хеш внутреннего key как версию PDF для формы"""
     return sha256(key.encode()).hexdigest()
 
 
 def file_is_available(key, size):
-    """Проверяет тип и размер сохраненного PDF по его ключу"""
+    """Проверяет, что по key есть обычный файл PDF размером size байт"""
     try:
         info = document_path(key).lstat()
     except OSError:
@@ -61,7 +65,7 @@ def file_is_available(key, size):
 
 
 def send_pdf(document):
-    """Отдает PDF разрешенного документа как вложение"""
+    """Возвращает PDF разрешенного document как вложение HTTP"""
     if not file_is_available(document.file_key, document.size):
         abort(404)
     try:
@@ -86,7 +90,7 @@ def sync_upload_directory():
 
 
 def count_pages(path):
-    """Проверяет PDF по пути и возвращает число страниц"""
+    """Возвращает число страниц PDF по path и переводит отказ проверки в InvalidPdf"""
     try:
         result = subprocess.run(
             [sys.executable, str(Path(__file__).resolve()), str(path)],
@@ -108,7 +112,7 @@ def count_pages(path):
 
 
 def stage_pdf(upload, directory):
-    """Сохраняет загрузку во временный каталог и проверяет PDF"""
+    """Сохраняет поток upload в directory и возвращает проверенный PDF StagedPdf"""
     name = upload.filename.replace("\\", "/").rsplit("/", 1)[-1]
     name = "".join(char for char in name if not category(char).startswith("C")).strip()
     if not name.lower().endswith(".pdf"):
@@ -133,7 +137,7 @@ def stage_pdf(upload, directory):
 
 
 def remove_file(path):
-    """Удаляет файл по пути и записывает ошибку очистки в журнал"""
+    """Удаляет файл по path и записывает ошибку очистки в журнал"""
     try:
         path.unlink(missing_ok=True)
     except OSError:
@@ -141,7 +145,7 @@ def remove_file(path):
 
 
 def inspect_pdf(path):
-    """Читает число страниц в отдельном процессе и возвращает код проверки"""
+    """Читает PDF по path, выводит число страниц и возвращает код проверки для процесса"""
     if os.name == "posix":
         import resource
 

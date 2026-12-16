@@ -1,16 +1,15 @@
 **
-!*.py
 !requirements.txt
-!migrations/**/*.py
-!templates/**/*.html
-!static/**/*.css
-!static/**/*.js
-!static/fonts/**/*.woff2
-!static/fonts/OFL.txt
-!static/images/**/*.svg
-!static/images/**/*.webp
-!static/images/LUCIDE-LICENSE.txt
+!printshop/**/*.py
+!printshop/templates/**/*.html
+!printshop/static/**/*.css
+!printshop/static/**/*.js
+!printshop/static/fonts/**/*.woff2
+!printshop/static/fonts/OFL.txt
+!printshop/static/images/**/*.svg
+!printshop/static/images/**/*.webp
+!printshop/static/images/LUCIDE-LICENSE.txt
 
 **/.*
-test*.py
-*test.py
+**/test*.py
+**/*test.py

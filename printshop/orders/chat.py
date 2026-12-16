@@ -3,33 +3,33 @@
 import re
 from uuid import uuid4
 
-from flask import abort, request
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import joinedload
 
-from database import ADMIN, CUSTOMER, WORKER, Order, OrderMessage, OrderRead
+from ..database import ADMIN, CUSTOMER, WORKER, Order, OrderMessage, OrderRead
+from .workflow import TERMINAL
 
 MESSAGE_LIMIT = 2000
 THREAD_PAGE = 40
 
 
 def can_read_chat(order, actor):
-    """Разрешает чтение заказчику, ответственному и администратору"""
+    """Проверяет право actor читать переписку заказа order"""
     return actor.role == ADMIN or (
         actor.id == (order.customer_id if actor.role == CUSTOMER else order.assignee_id)
     )
 
 
 def can_write_chat(order, actor):
-    """Разрешает писать участникам назначенного незавершенного заказа"""
-    return order.status not in ("issued", "cancelled") and order.assignee_id is not None and (
+    """Проверяет право actor писать в назначенный незавершенный заказ order"""
+    return order.status not in TERMINAL and order.assignee_id is not None and (
         actor.id == (order.customer_id if actor.role == CUSTOMER else order.assignee_id)
     )
 
 
 def has_clarification_reply(order_id, customer_id):
-    """Строит проверку ответа заказчика на последний запрос в заказе"""
+    """Строит SQL-проверку ответа от customer_id на последний вопрос в заказе order_id"""
     question = select(func.max(OrderMessage.id)).where(
         OrderMessage.order_id == order_id, OrderMessage.is_question,
     ).correlate(Order).scalar_subquery()
@@ -39,7 +39,7 @@ def has_clarification_reply(order_id, customer_id):
 
 
 def clarification_replies(db, rows, actor):
-    """Возвращает наличие ответа для доступных заказов в ожидании"""
+    """Возвращает из db признак ответа для каждого доступного actor заказа в rows"""
     waiting = [order.id for order in rows if order.status == "waiting" and can_read_chat(order, actor)]
     if not waiting:
         return {}
@@ -52,7 +52,7 @@ def clarification_replies(db, rows, actor):
 
 
 def unread_orders(db, rows, actor):
-    """Возвращает номера доступных заказов с непрочитанными сообщениями"""
+    """Возвращает из db номера заказов в rows с непрочитанными для actor сообщениями"""
     if not rows:
         return set()
     query = (
@@ -70,13 +70,13 @@ def unread_orders(db, rows, actor):
     return set(db.scalars(query))
 
 
-def read_thread(db, order, actor):
-    """Загружает страницу переписки и отметку о прочтении пользователя"""
+def read_thread(db, order, actor, before=None):
+    """Возвращает из db переписку заказа order для actor или None без доступа
+
+    before задает верхнюю границу для старых сообщений
+    """
     if not can_read_chat(order, actor):
         return None
-    before = request.args.get("before", type=int)
-    if before is not None and not 1 <= before < 2**63:
-        abort(404)
     query = select(OrderMessage).where(OrderMessage.order_id == order.id)
     if actor.role == WORKER:
         query = query.join(Order).where(Order.assignee_id == actor.id)
@@ -93,25 +93,41 @@ def read_thread(db, order, actor):
     }
 
 
-def message_input():
-    """Возвращает проверенный текст формы и ключ повторной отправки"""
-    key = request.form.get("message_key", "")
-    body = request.form.get("body", "").replace("\r\n", "\n").replace("\r", "\n").strip()
+def message_input(key, body):
+    """Проверяет key и возвращает нормализованный текст body или None при ошибке текста"""
     if not re.fullmatch(r"[a-f0-9]{32}", key):
-        abort(400)
+        raise ValueError("Неверный ключ сообщения")
+    body = body.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not 1 <= len(body) <= MESSAGE_LIMIT or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", body):
-        return key, None
-    return key, body
+        return None
+    return body
+
+
+def message_exists(db, order, actor, key):
+    """Проверяет в db, отправил ли actor в заказ order сообщение с ключом key"""
+    return db.scalar(select(OrderMessage.id).where(
+        OrderMessage.order_id == order.id, OrderMessage.author_id == actor.id, OrderMessage.request_key == key,
+    )) is not None
+
+
+def add_message(db, order, actor, key, body, sent_at, *, question):
+    """Добавляет проверенное сообщение body с ключом key от actor в заказ order через db
+
+    sent_at задает время отправки, question отмечает запрос уточнения
+    """
+    db.add(OrderMessage(
+        order_id=order.id, author_id=actor.id, request_key=key, body=body,
+        sent_at=sent_at, is_question=question,
+    ))
 
 
 def mark_read(db, order, actor, message_id):
-    """Сохраняет отметку пользователя, если сообщение относится к заказу"""
-    if message_id is None or not 1 <= message_id < 2**63:
-        abort(400)
+    """Обновляет в db отметку actor и возвращает признак наличия message_id в заказе order"""
     if not db.scalar(select(OrderMessage.id).where(OrderMessage.id == message_id, OrderMessage.order_id == order.id)):
-        abort(404)
+        return False
     receipt = insert(OrderRead).values(order_id=order.id, user_id=actor.id, message_id=message_id)
     db.execute(receipt.on_conflict_do_update(
         index_elements=[OrderRead.order_id, OrderRead.user_id],
         set_={"message_id": message_id}, where=OrderRead.message_id < message_id,
     ))
+    return True

@@ -141,6 +141,11 @@ dialog,
 
 .brand strong { font-weight: 800; }
 
+.site-nav { display: flex; align-items: center; gap: clamp(8px, 1.5vw, 18px); white-space: nowrap; }
+.project-info { display: grid; gap: 12px; margin-block: 12px; }
+.project-info dt { color: var(--muted); }
+.project-info dd { margin: 0; }
+
 .header-meta {
   --control-padding: clamp(8px, 1vw, 12px);
   display: flex;
@@ -156,6 +161,7 @@ dialog,
 }
 
 .header-address,
+.header-link,
 .header-menu summary {
   display: flex;
   align-items: center;
@@ -167,7 +173,7 @@ dialog,
 }
 
 .header-address { align-self: center; white-space: nowrap; }
-.header-address:hover { color: var(--accent-hover); }
+.header-address:hover, .header-link:hover { color: var(--accent-hover); }
 .header-address .icon { width: 17px; height: 17px; }
 
 .services-menu { position: relative; }
@@ -1269,9 +1275,7 @@ html { scrollbar-gutter: stable; }
   .order-guide h2 { font-size: 1.0625rem; }
 }
 
-@media (max-width: 720px) {
-  .auth-main { background-size: auto min(100%, 690px); }
-
+@media (max-width: 800px) {
   .header-inner {
     flex-wrap: wrap;
     gap: 4px 18px;
@@ -1292,6 +1296,10 @@ html { scrollbar-gutter: stable; }
 
   .services-menu { position: static; }
   .services-panel { top: calc(100% + 4px); }
+}
+
+@media (max-width: 720px) {
+  .auth-main { background-size: auto min(100%, 690px); }
 
   .home-main {
     flex: none;
@@ -1320,6 +1328,7 @@ html { scrollbar-gutter: stable; }
 }
 
 @media (max-width: 360px) {
+  .header-inner { column-gap: 8px; }
   .header-meta { --control-padding: 7px; gap: 6px; }
   .header-address .icon { display: none; }
   .hours-next { display: none; }

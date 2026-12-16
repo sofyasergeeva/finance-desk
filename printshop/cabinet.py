@@ -5,14 +5,15 @@ from time import time
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
 from sqlalchemy import select
 
-from accounts import change_worker_access, find_worker, login_error, save_worker
-from auth import AUTH_CSRF_KEY, csrf_token, require_role, valid_csrf_token
-from database import ADMIN, CUSTOMER, PRICE_RUBLE_DIGITS, WORKER, User, open_session
-from orders import render_queue
-from tariffs import (
-    IN_PERSON, MERCH, PRICE_INPUT_LENGTH, PRINT_ADDONS, PRINT_ROWS, TARIFF_SPECS,
-    parse_price, read_tariffs, save_prices,
+from .accounts import change_worker_access, find_worker, login_error, save_worker
+from .auth import AUTH_CSRF_KEY, csrf_token, lock_account, require_role, valid_csrf_token
+from .database import ADMIN, CUSTOMER, WORKER, User, open_session
+from .orders.views import render_queue
+from .price_list import (
+    IN_PERSON, PRICE_INPUT_LENGTH, PRINT_ADDONS, PRINT_ROWS, TARIFF_SPECS,
+    PRICE_RUBLE_DIGITS, parse_price,
 )
+from .tariffs import read_tariffs, save_prices
 
 cabinet = Blueprint("cabinet", __name__, url_prefix="/cabinet")
 
@@ -48,44 +49,50 @@ def tariffs():
     """Показывает прайс и сохраняет измененные цены одной операцией"""
     if request.method == "POST" and not valid_csrf_token(AUTH_CSRF_KEY):
         abort(400)
-    prices = read_tariffs()
-    if not TARIFF_SPECS.keys() <= prices.keys():
-        abort(503)
     drafts = {}
     errors = {}
     conflicts = []
-    if request.method == "POST":
-        changes = {}
-        for code in TARIFF_SPECS:
-            value = request.form[code].strip()
-            version = request.form.get(f"version_{code}", type=int)
-            if version is None or not 0 <= version <= prices[code].version:
-                abort(400)
-            original = request.form[f"original_{code}"][:PRICE_INPUT_LENGTH]
-            if value == original:
-                continue
-            price = parse_price(value)
-            if price is None:
-                errors[code] = "Проверьте цену"
-            elif price == prices[code].price_kopecks:
-                continue
-            else:
-                changes[code] = price, version
-            drafts[code] = value[:32], original, version
+    with open_session() as db:
+        prices = read_tariffs(db)
+        if not TARIFF_SPECS.keys() <= prices.keys():
+            abort(503)
+        if request.method == "POST":
+            changes = {}
+            for code in TARIFF_SPECS:
+                value = request.form[code].strip()
+                version = request.form.get(f"version_{code}", type=int)
+                if version is None or not 0 <= version <= prices[code].version:
+                    abort(400)
+                original = request.form[f"original_{code}"][:PRICE_INPUT_LENGTH]
+                if value == original:
+                    continue
+                price = parse_price(value)
+                if price is None:
+                    errors[code] = "Проверьте цену"
+                elif price == prices[code].price_kopecks:
+                    continue
+                else:
+                    changes[code] = price, version
+                drafts[code] = value[:32], original, version
 
-        if not errors:
-            conflicts = save_prices(changes) if changes else []
-            if not conflicts:
-                flash("Цены сохранены" if changes else "Изменений нет", "tariffs")
-                return redirect(url_for("cabinet.tariffs"), code=303)
-            prices = read_tariffs()
-            for code in conflicts:
-                del drafts[code]
-                errors[code] = "Цена обновилась"
+            if not errors:
+                if changes:
+                    lock_account(db)
+                    conflicts = save_prices(db, changes)
+                    if not conflicts:
+                        db.commit()
+                if not conflicts:
+                    flash("Цены сохранены" if changes else "Изменений нет", "tariffs")
+                    return redirect(url_for("cabinet.tariffs"), code=303)
+                db.rollback()
+                prices = read_tariffs(db)
+                for code in conflicts:
+                    del drafts[code]
+                    errors[code] = "Цена обновилась"
 
     return render_template(
         "tariffs.html", public_prices=prices, csrf_token=csrf_token(AUTH_CSRF_KEY),
-        print_rows=PRINT_ROWS, print_addons=PRINT_ADDONS, side_groups=(IN_PERSON, MERCH),
+        print_rows=PRINT_ROWS, print_addons=PRINT_ADDONS, in_person=IN_PERSON,
         price_digits=PRICE_RUBLE_DIGITS, price_input_length=PRICE_INPUT_LENGTH,
         drafts=drafts, errors=errors, conflicts=conflicts,
         tariff_labels={code: item.name for code, item in TARIFF_SPECS.items()} if errors else {},
@@ -96,7 +103,7 @@ def tariffs():
 @cabinet.route("/admin/staff/<int:user_id>", methods=["GET", "POST"])
 @require_role(ADMIN)
 def staff_form(user_id=None):
-    """Создает сотрудника или редактирует сотрудника с указанным ID"""
+    """Возвращает форму сотрудника с ID user_id и сохраняет ее, без ID создает сотрудника"""
     with open_session() as db:
         worker = None
         if user_id is not None:
@@ -119,6 +126,7 @@ def staff_form(user_id=None):
             if error := login_error(fields["login"]):
                 errors["login"] = error
             if not errors:
+                lock_account(db)
                 saved = save_worker(db, worker, **fields)
                 if saved is not None:
                     saved_id, password = saved
@@ -140,7 +148,7 @@ def staff_form(user_id=None):
 @cabinet.post("/admin/staff/<int:user_id>/access")
 @require_role(ADMIN)
 def staff_access(user_id):
-    """Меняет доступ сотрудника с указанным ID и завершает его сеансы"""
+    """Меняет доступ сотрудника с ID user_id, отзывает сеансы и возвращает результат формы"""
     if not valid_csrf_token(AUTH_CSRF_KEY):
         abort(400)
     action = request.form.get("action")
@@ -149,6 +157,7 @@ def staff_access(user_id):
         abort(400)
 
     with open_session() as db:
+        lock_account(db)
         worker = find_worker(db, user_id)
         if worker is None:
             abort(404)

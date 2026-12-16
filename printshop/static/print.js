@@ -84,7 +84,10 @@ const documentOptions = [...document.querySelectorAll(".print-document-option")]
 let priceTimer;
 let priceRequest;
 
-/** Предупреждает об уходе со страницы с несохраненными настройками */
+/**
+ * Предупреждает об уходе со страницы с несохраненными настройками
+ * @param {BeforeUnloadEvent} event Событие ухода со страницы
+ */
 function warnUnsaved(event) {
   event.preventDefault();
 }
@@ -115,14 +118,17 @@ function showProblems() {
   }
 }
 
-/** Запрашивает расчет, signal останавливает запрос при новом вводе */
+/**
+ * Запрашивает и показывает предварительный расчет
+ * @param {AbortSignal} signal Сигнал отмены расчета при новом вводе
+ */
 async function updatePrice(signal) {
   try {
     rememberSettings();
     const response = await fetch(priceForm.dataset.pricePreview, {
       method: "POST",
       body: new FormData(priceForm),
-      signal,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
     });
     if (signal.aborted) return;
     if (response.status === 409) {
@@ -159,7 +165,10 @@ async function updatePrice(signal) {
   }
 }
 
-/** Ограничивает выбор сторон, reset меняет несовместимое значение при смене бумаги */
+/**
+ * Ограничивает выбор сторон при печати на фотобумаге
+ * @param {boolean} reset Сбросить несовместимый выбор сторон при смене бумаги
+ */
 function updateSideOptions(reset = false) {
   const photo = priceForm.elements.mode.value === "photo";
   const duplex = priceForm.querySelector('input[value="both"]');

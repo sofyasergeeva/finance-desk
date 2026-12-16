@@ -4,7 +4,7 @@ import re
 from hashlib import sha256
 from json import dumps
 
-from tariffs import TARIFF_SPECS
+from ..price_list import TARIFF_SPECS
 
 MAX_COPIES = 50
 PAGE_RANGE_LENGTH = 300
@@ -23,7 +23,7 @@ DEFAULT_SETTINGS = {"format": "a4", "mode": "bw", "sides": "one", "finishing": "
 
 
 def parse_pages(value, page_count):
-    """Возвращает компактный диапазон и число выбранных страниц PDF"""
+    """Возвращает компактную запись и число страниц из value для PDF из page_count страниц"""
     if not value:
         return "", page_count
     pages = set()
@@ -50,7 +50,7 @@ def parse_pages(value, page_count):
 
 
 def price_line(code, quantity, tariffs):
-    """Возвращает строку расчета по коду тарифа и количеству"""
+    """Возвращает строку расчета для количества quantity по тарифу code из tariffs"""
     tariff = tariffs.get(code)
     if tariff is None or tariff.price_kopecks is None:
         raise ValueError("Цена выбранной услуги временно недоступна")
@@ -61,7 +61,7 @@ def price_line(code, quantity, tariffs):
 
 
 def calculate_document(document, fields, tariffs):
-    """Проверяет параметры PDF и рассчитывает его цену по тарифам"""
+    """Возвращает расчет PDF document по полям fields и тарифам tariffs или ошибки полей"""
     errors = {}
     for field, (_, options) in PRINT_OPTIONS.items():
         if fields.get(field) not in options:
@@ -103,7 +103,7 @@ def calculate_document(document, fields, tariffs):
 
 
 def calculate_print(documents, fields, tariffs):
-    """Возвращает суммы PDF и ошибки по номерам документов"""
+    """Возвращает расчет для documents по настройкам fields и тарифам tariffs, а также ошибки по PDF"""
     breakdown, errors = [], {}
     for document in documents:
         item, problems = calculate_document(document, fields[document.id], tariffs)
@@ -119,5 +119,5 @@ def calculate_print(documents, fields, tariffs):
 
 
 def quote_key(quote):
-    """Возвращает хеш расчета для проверки цены перед оформлением"""
+    """Возвращает хеш расчета quote для проверки цены перед оформлением"""
     return sha256(dumps(quote, sort_keys=True).encode()).hexdigest()

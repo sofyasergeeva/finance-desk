@@ -4,9 +4,11 @@
 
 Python, Flask, Jinja, SQLAlchemy, PostgreSQL, HTML, CSS, JavaScript и Docker Compose
 
-Готовы кабинеты трех ролей, тарифы, заказ печати PDF, переписка и обработка до выдачи. Следующий этап посвящен мерчу
+Готовы кабинеты трех ролей, тарифы, заказ печати PDF, переписка и обработка до выдачи. Информация о курсовой работе доступна в меню «О проекте»
 
 Данные PostgreSQL сохраняются в томе `postgres`, PDF и ключ Flask в томе `instance`
+
+Код приложения, шаблоны, статика и миграции находятся в `printshop/`. Точка запуска Flask — `printshop.app`. Оформление и обработка заказов находятся в `printshop/orders/`
 
 ## Запуск в Docker
 
@@ -24,7 +26,7 @@ PRINTSHOP_DB_PASSWORD=<пароль приложения>
 Подготовка базы и ключа Flask. После обновления проекта эта же команда применяет миграции PostgreSQL
 
 ```powershell
-docker compose run --rm --build web python -m flask --app app init-db
+docker compose run --rm --build web python -m flask --app printshop.app init-db
 ```
 
 Запуск приложения с Compose Watch
@@ -38,7 +40,7 @@ docker compose up --build --watch
 Создание администратора
 
 ```powershell
-docker compose exec web python -m flask --app app create-admin
+docker compose exec web python -m flask --app printshop.app create-admin
 ```
 
 Временный пароль сотрудника действует 24 часа. Установка личного пароля доступна по ссылке «Вход с временным паролем». Личные данные и смена пароля находятся в профиле

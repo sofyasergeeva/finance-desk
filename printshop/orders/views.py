@@ -8,25 +8,24 @@ from flask import Blueprint, abort, flash, g, redirect, render_template, request
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
-from auth import AUTH_CSRF_KEY, csrf_token, lock_account, require_role, valid_csrf_token
-from database import (
-    ACTIVE, ADMIN, CUSTOMER, PRINT_KIND, WORKER, Order, OrderDocument, OrderEvent, OrderMessage, User, open_session,
+from ..auth import AUTH_CSRF_KEY, csrf_token, lock_account, require_role, valid_csrf_token
+from ..database import (
+    ACTIVE, ADMIN, CUSTOMER, PRINT_KIND, WORKER, Order, OrderDocument, OrderEvent, User, open_session,
 )
-from order_chat import (
-    MESSAGE_LIMIT, can_read_chat, can_write_chat, clarification_replies, has_clarification_reply, mark_read,
-    message_input, read_thread, unread_orders,
+from ..price_list import format_price
+from .chat import (
+    MESSAGE_LIMIT, add_message, can_read_chat, can_write_chat, clarification_replies,
+    has_clarification_reply, mark_read, message_exists, message_input, read_thread, unread_orders,
 )
-from pdf_files import send_pdf
-from print_pricing import DEFAULT_SETTINGS, PRINT_OPTIONS
-from tariffs import format_price
+from .pdf import send_pdf
+from .pricing import DEFAULT_SETTINGS, PRINT_OPTIONS
+from .workflow import ORDER_ACTIONS, STAFF_ROLES, TERMINAL, OrderActionError, apply_action, available_actions
 
 orders = Blueprint("orders", __name__, url_prefix="/cabinet/orders")
-STAFF_ROLES = (WORKER, ADMIN)
 ORDER_STATUSES = {
     "new": "Новый", "in_progress": "В работе", "waiting": "Ожидает уточнения", "ready": "Готов к выдаче",
     "issued": "Выдан", "cancelled": "Отменен",
 }
-TERMINAL = ("issued", "cancelled")
 EVENT_LABELS = {
     "submitted": "Заказ оформлен", "assign": "Назначен ответственный", "accept": "Заказ принят в работу",
     "start": "Изготовление начато", "ready": "Заказ готов к выдаче",
@@ -46,17 +45,17 @@ LIST_KEYS = ("scope", "q", "status", "from_date", "to_date", "page")
 
 
 def order_date(timestamp):
-    """Показывает время события по Оренбургу"""
+    """Форматирует timestamp в секундах Unix как дату и время по Оренбургу"""
     return datetime.fromtimestamp(timestamp, LOCAL_TIME).strftime("%d.%m.%Y, %H:%M")
 
 
 def document_prices(quote):
-    """Форматирует стоимость каждого PDF из переданного расчета"""
+    """Возвращает суммы PDF из расчета quote по ID документа для интерфейса"""
     return {item["id"]: f"{format_price(item['total'])} ₽" for item in quote["documents"]} if quote else {}
 
 
 def visible_orders(actor):
-    """Возвращает оформленные заказы, доступные указанному пользователю"""
+    """Возвращает запрос оформленных заказов, доступных actor"""
     query = select(Order).where(Order.kind == PRINT_KIND, Order.status != "draft")
     return query.where(Order.customer_id == actor.id) if actor.role == CUSTOMER else query
 
@@ -75,8 +74,13 @@ def list_args():
 
 
 def filter_orders(query, filters, staff):
-    """Применяет поиск и фильтры к списку доступных заказов"""
+    """Применяет поля filters к запросу query и возвращает запрос и ошибку или None
+
+    staff включает поиск по заказчику
+    """
     search = filters["q"].strip()
+    if "\0" in search:
+        return query, "Проверьте поисковый запрос"
     if search:
         number = search.lstrip("#№").strip()
         match = re.fullmatch(r"[0-9]{1,19}", number) and 0 < int(number) < 2**63
@@ -180,40 +184,22 @@ def queue():
     return render_queue()
 
 
-def available_actions(order, actor):
-    """Возвращает действия пользователя для текущего состояния заказа"""
-    if order.status in TERMINAL:
-        return ()
-    if actor.role == CUSTOMER:
-        return ("cancel",) if order.started_at is None else ()
-    actions = []
-    own = order.assignee_id == actor.id
-    available = own or order.assignee_id is None
-    if order.status == "new" and available:
-        actions.append("accept")
-    if order.status == "in_progress" and own:
-        actions.append("start" if order.started_at is None else "ready")
-        actions.append("ask")
-    if order.status == "waiting" and own:
-        actions.append("resume")
-    if order.status == "ready" and own:
-        actions.append("issue")
-    if available and order.started_at is None:
-        actions.append("cancel")
-    if actor.role == ADMIN:
-        actions.append("assign")
-    return tuple(actions)
-
-
 def render_saved_order(db, order, *, error=None, status=200):
-    """Показывает оформленный заказ, историю и доступные действия"""
+    """Возвращает карточку заказа order с историей из db и ответом status
+
+    error передает сообщение о неудачном действии
+    """
     staff = g.user.role in STAFF_ROLES
     actions = available_actions(order, g.user)
+    can_read = can_read_chat(order, g.user)
     awaiting_reply = (
-        order.status == "waiting" and can_read_chat(order, g.user)
+        order.status == "waiting" and can_read
         and not db.scalar(select(has_clarification_reply(order.id, order.customer_id)))
     )
-    thread = read_thread(db, order, g.user)
+    before = request.args.get("before", type=int) if can_read else None
+    if before is not None and not 1 <= before < 2**63:
+        abort(404)
+    thread = read_thread(db, order, g.user, before)
     if awaiting_reply:
         actions = tuple(action for action in actions if action != "resume")
     next_step = NEXT_STEP.get(order.status)
@@ -249,7 +235,7 @@ def render_saved_order(db, order, *, error=None, status=200):
 
 
 def find_submitted(db, order_id, *, lock=False):
-    """Находит доступный оформленный заказ и при lock защищает запись"""
+    """Возвращает доступный оформленный заказ order_id из db и блокирует строку при lock"""
     if not 1 <= order_id < 2**63:
         abort(404)
     query = visible_orders(g.user).where(Order.id == order_id)
@@ -265,7 +251,7 @@ def find_submitted(db, order_id, *, lock=False):
 @orders.get("/<int:order_id>")
 @require_role(*STAFF_ROLES)
 def detail(order_id):
-    """Открывает карточку оформленного заказа для сотрудника"""
+    """Возвращает сотруднику карточку оформленного заказа order_id"""
     with open_session() as db:
         return render_saved_order(db, find_submitted(db, order_id))
 
@@ -273,7 +259,7 @@ def detail(order_id):
 @orders.get("/<int:order_id>/files/<int:document_id>")
 @require_role(*STAFF_ROLES)
 def download(order_id, document_id):
-    """Отдает сотруднику PDF из оформленного заказа"""
+    """Возвращает сотруднику PDF document_id из оформленного заказа order_id"""
     with open_session() as db:
         if not (1 <= order_id < 2**63 and 1 <= document_id < 2**63):
             abort(404)
@@ -289,11 +275,11 @@ def download(order_id, document_id):
 @orders.post("/<int:order_id>/actions")
 @require_role(CUSTOMER, *STAFF_ROLES)
 def change(order_id):
-    """Проверяет действие и сохраняет заказ вместе с событием"""
+    """Обрабатывает действие по order_id и возвращает переход или карточку с ошибкой"""
     if not valid_csrf_token(AUTH_CSRF_KEY):
         abort(400)
     action = request.form.get("action")
-    if action == "submitted" or (action not in EVENT_LABELS and action != "send"):
+    if action not in ORDER_ACTIONS and action != "send":
         abort(400)
     endpoint = "printing.detail" if g.user.role == CUSTOMER else "orders.detail"
     target = url_for(endpoint, order_id=order_id, **list_args())
@@ -304,70 +290,41 @@ def change(order_id):
         if sending:
             if not can_write_chat(order, actor):
                 abort(403)
-            key, body = message_input()
-            if db.scalar(select(OrderMessage.id).where(
-                OrderMessage.order_id == order.id, OrderMessage.author_id == actor.id, OrderMessage.request_key == key,
-            )):
+            key = request.form.get("message_key", "")
+            try:
+                body = message_input(key, request.form.get("body", ""))
+            except ValueError:
+                abort(400)
+            if message_exists(db, order, actor, key):
                 return redirect(target + "#order-chat", code=303)
             if body is None:
                 return render_saved_order(db, order, error=f"Введите сообщение до {MESSAGE_LIMIT} символов", status=422)
         if action != "send" and request.form.get("version", type=int) != order.version:
             return render_saved_order(db, order, error="Заказ уже изменился. Проверьте его состояние", status=409)
-        if action != "send" and action not in available_actions(order, actor):
-            abort(403)
-        reason = None
-        assignee = None
         now = int(time())
-        if sending:
-            db.add(OrderMessage(
-                order_id=order.id, author_id=actor.id, request_key=key, body=body,
-                sent_at=now, is_question=action == "ask",
-            ))
-            if action == "send":
-                return redirect(target + "#order-chat", code=303)
-            order.status = "waiting"
-        elif action == "resume":
-            if not db.scalar(select(has_clarification_reply(order.id, order.customer_id))):
-                return render_saved_order(db, order, error="Дождитесь ответа заказчика", status=409)
-            order.status = "in_progress"
-        elif action == "assign":
-            assignee_id = request.form.get("assignee_id", type=int)
-            if assignee_id is not None and 1 <= assignee_id < 2**63:
-                assignee = db.scalar(
-                    select(User).where(User.id == assignee_id, User.role.in_(STAFF_ROLES), User.access_state == ACTIVE)
-                    .with_for_update(read=True)
+        if action != "send":
+            try:
+                apply_action(
+                    db, order, actor, action, now,
+                    assignee_id=request.form.get("assignee_id", type=int),
+                    reason=request.form.get("reason", "").strip(), paid=request.form.get("paid") == "yes",
+                    replied=action == "resume" and db.scalar(select(has_clarification_reply(order.id, order.customer_id))),
                 )
-            if assignee is None or assignee.id == order.assignee_id:
-                return render_saved_order(db, order, error="Выберите другого сотрудника с активным доступом", status=422)
-            order.assignee_id = assignee.id
-        elif action == "accept":
-            order.assignee_id, order.status = actor.id, "in_progress"
-        elif action == "start":
-            order.started_at = now
-        elif action == "ready":
-            order.status = "ready"
-        elif action == "issue":
-            if request.form.get("paid") != "yes":
-                return render_saved_order(db, order, error="Подтвердите получение оплаты перед выдачей", status=422)
-            order.status = "issued"
-        elif action == "cancel":
-            reason = request.form.get("reason", "").strip()
-            if len(reason) > 500 or "\0" in reason or (not reason and actor.role in STAFF_ROLES):
-                return render_saved_order(db, order, error="Укажите причину отмены до 500 символов", status=422)
-            order.status = "cancelled"
-        order.version += 1
-        db.add(OrderEvent(
-            order_id=order.id, actor_id=actor.id, action=action, occurred_at=now,
-            assignee_id=assignee.id if assignee else None, reason=reason or None,
-        ))
-    flash(EVENT_LABELS[action], "order-saved")
+            except PermissionError:
+                abort(403)
+            except OrderActionError as error:
+                return render_saved_order(db, order, error=str(error), status=409 if error.conflict else 422)
+        if sending:
+            add_message(db, order, actor, key, body, now, question=action == "ask")
+    if action != "send":
+        flash(EVENT_LABELS[action], "order-saved")
     return redirect(target + ("#order-chat" if sending else ""), code=303)
 
 
 @orders.post("/<int:order_id>/read")
 @require_role(CUSTOMER, *STAFF_ROLES)
 def read(order_id):
-    """Отмечает доступное сообщение прочитанным для текущего пользователя"""
+    """Отмечает сообщение прочитанным в заказе order_id и возвращает ответ 204"""
     if not valid_csrf_token(AUTH_CSRF_KEY):
         abort(400)
     with open_session() as db, db.begin():
@@ -375,5 +332,9 @@ def read(order_id):
         actor = lock_account(db)
         if not can_read_chat(order, actor):
             abort(403)
-        mark_read(db, order, actor, request.form.get("message_id", type=int))
+        message_id = request.form.get("message_id", type=int)
+        if message_id is None or not 1 <= message_id < 2**63:
+            abort(400)
+        if not mark_read(db, order, actor, message_id):
+            abort(404)
     return "", 204

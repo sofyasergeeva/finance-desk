@@ -23,7 +23,7 @@ from sqlalchemy.dialects.postgresql import insert
 from werkzeug.exceptions import SecurityError, TooManyRequests
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import (
+from .database import (
     ACTIVE, ADMIN, CUSTOMER, WORKER, LoginSession, PasswordAttempt, User, open_session, print_draft_id,
 )
 
@@ -43,19 +43,19 @@ DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(32))
 
 
 def _digest(value):
-    """Возвращает хеш переданной строки"""
+    """Возвращает SHA-256 строки value в шестнадцатеричном виде"""
     return sha256(value.encode()).hexdigest()
 
 
 def csrf_token(key):
-    """Возвращает токен формы по ключу и создает его при необходимости"""
+    """Возвращает токен формы из сессии по key и создает его при необходимости"""
     if key not in session:
         session[key] = secrets.token_urlsafe(32)
     return session[key]
 
 
 def valid_csrf_token(key):
-    """Сверяет токен формы с токеном по ключу в сессии Flask"""
+    """Возвращает признак совпадения токена формы с токеном по key в сессии"""
     expected = session.get(key)
     submitted = request.form.get("csrf_token", "")
     return isinstance(expected, str) and secrets.compare_digest(
@@ -64,7 +64,7 @@ def valid_csrf_token(key):
 
 
 def reserve_password_attempt(login):
-    """Учитывает попытку по адресу и логину и возвращает запись для логина"""
+    """Учитывает попытку по адресу и login, возвращает ключ и срок счетчика для допустимого логина"""
     now = int(time())
     expires_at = now + PASSWORD_ATTEMPT_WINDOW
     checks = [
@@ -99,7 +99,7 @@ def reserve_password_attempt(login):
 
 
 def release_password_attempt(db, reservation):
-    """Убирает успешную попытку из счетчика логина за тот же период"""
+    """Убирает в db успешную попытку reservation из счетчика за тот же период"""
     key, window_end = reservation
     db.execute(
         update(PasswordAttempt)
@@ -109,18 +109,19 @@ def release_password_attempt(db, reservation):
 
 
 def password_matches(password, password_hash):
-    """Сверяет пароль с хешем, а для неизвестного логина использует запасной хеш"""
+    """Возвращает признак совпадения password с password_hash, для None проверяет запасной хеш"""
     if not 0 < len(password) <= PASSWORD_MAX_LENGTH:
         return False
     matches = check_password_hash(password_hash or DUMMY_PASSWORD_HASH, password)
     return matches and password_hash is not None
 
 
-def start_session(login, password, reservation, *, for_print=False):
-    """Открывает сеанс по логину и паролю
+def start_session(login, password, *, for_print=False):
+    """Проверяет лимит и открывает сеанс по login и password
 
-    Возвращает токен, роль и номер черновика, если заказчик начал с печати
+    Возвращает токен, роль и номер черновика при for_print или None при отказе
     """
+    reservation = reserve_password_attempt(login)
     if not LOGIN_PATTERN.fullmatch(login):
         return None
 
@@ -155,7 +156,7 @@ def start_session(login, password, reservation, *, for_print=False):
 
 
 def resolve_session(token):
-    """Находит пользователя по токену и удаляет просроченный сеанс"""
+    """Возвращает пользователя по token или None, просроченный сеанс удаляет"""
     token_hash = _digest(token)
     now = int(time())
     with open_session() as db:
@@ -179,13 +180,13 @@ def resolve_session(token):
 
 
 def revoke_session(token):
-    """Удаляет сеанс по токену"""
+    """Удаляет серверный сеанс по token"""
     with open_session() as db, db.begin():
         db.execute(delete(LoginSession).where(LoginSession.token_hash == _digest(token)))
 
 
 def revoke_user_sessions(db, user_id):
-    """Удаляет все сеансы пользователя по его ID в текущей транзакции"""
+    """Удаляет в db все сеансы пользователя с ID user_id"""
     db.execute(delete(LoginSession).where(LoginSession.user_id == user_id))
 
 
@@ -210,7 +211,10 @@ def load_user():
 
 
 def lock_account(db, *, write=False):
-    """Проверяет сеанс и блокирует учетную запись для изменения при write"""
+    """Возвращает учетную запись с действующим сеансом и блокирует ее в db
+
+    write запрашивает исключительную блокировку для изменения записи
+    """
     user = db.scalar(
         select(User).where(User.id == g.user.id, User.role == g.user.role, User.access_state == ACTIVE)
         .with_for_update(read=not write)
@@ -227,14 +231,14 @@ def lock_account(db, *, write=False):
 
 
 def require_role(*roles):
-    """Возвращает декоратор доступа для указанных ролей"""
+    """Возвращает декоратор доступа для ролей roles"""
 
     def decorate(view):
-        """Добавляет проверку роли к обработчику"""
+        """Возвращает обработчик view с проверкой роли"""
 
         @wraps(view)
         def guarded(*args, **kwargs):
-            """Проверяет роль и передает аргументы обработчику"""
+            """Проверяет роль и возвращает результат обработчика с args и kwargs маршрута"""
             if g.user is None:
                 return redirect(url_for("auth.login"))
             if g.user.role not in roles:
@@ -265,8 +269,7 @@ def login():
             status = 400
         else:
             password = request.form.get("password", "")
-            reservation = reserve_password_attempt(login_value)
-            authenticated = start_session(login_value, password, reservation, for_print=for_print)
+            authenticated = start_session(login_value, password, for_print=for_print)
             if authenticated:
                 token, role, draft_id = authenticated
                 session.clear()
@@ -306,7 +309,7 @@ def logout():
 
 @auth.after_app_request
 def protect_page_response(response):
-    """Добавляет заголовки защиты страниц и файлов"""
+    """Возвращает HTTP-ответ response с заголовками защиты страниц и файлов"""
     response.headers["X-Content-Type-Options"] = "nosniff"
     if request.endpoint != "static":
         response.cache_control.no_store = True

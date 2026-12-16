@@ -22,7 +22,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash
 
-from auth import (
+from .auth import (
     AUTH_CSRF_KEY,
     LOGIN_PATTERN,
     PASSWORD_MAX_LENGTH,
@@ -35,7 +35,7 @@ from auth import (
     revoke_user_sessions,
     valid_csrf_token,
 )
-from database import ACTIVE, ADMIN, CUSTOMER, DISABLED, PENDING, WORKER, User, open_session
+from .database import ACTIVE, ADMIN, CUSTOMER, DISABLED, PENDING, WORKER, User, open_session
 
 accounts = Blueprint("accounts", __name__)
 
@@ -52,14 +52,14 @@ PASSWORD_HINT = f"От {PASSWORD_MIN_LENGTH} до {PASSWORD_MAX_LENGTH} симв
 
 
 def login_error(login):
-    """Возвращает сообщение, если формат логина неверен"""
+    """Возвращает ошибку формата login или None для допустимого логина"""
     if not LOGIN_PATTERN.fullmatch(login):
         return "Введите логин в указанном формате"
     return None
 
 
 def password_errors(password, repeat=None):
-    """Проверяет длину пароля и повтор, если он передан"""
+    """Возвращает ошибки длины password и совпадения с repeat, если повтор передан"""
     errors = {}
     if not PASSWORD_MIN_LENGTH <= len(password) <= PASSWORD_MAX_LENGTH:
         errors["password"] = (
@@ -74,7 +74,7 @@ def password_errors(password, repeat=None):
 
 
 def validate_credentials(login, password, password_repeat=None):
-    """Возвращает ошибки формата логина, пароля и его повтора"""
+    """Возвращает ошибки полей login, password и необязательного password_repeat"""
     errors = password_errors(password, password_repeat)
     if error := login_error(login):
         errors["login"] = error
@@ -82,7 +82,7 @@ def validate_credentials(login, password, password_repeat=None):
 
 
 def customer_details(form):
-    """Возвращает поля формы заказчика, учебную группу для записи и ошибки"""
+    """Возвращает поля из form, нормализованную учебную группу и ошибки"""
     category = form.get("customer_category", "")
     fields = {"customer_category": category, "study_group": "", "category_details": ""}
     errors = {}
@@ -142,7 +142,7 @@ def profile():
 
 
 def commit_account(db):
-    """Сохраняет изменения или возвращает False, если логин занят"""
+    """Фиксирует изменения в db и возвращает False, если логин занят"""
     try:
         db.commit()
     except IntegrityError as error:
@@ -154,7 +154,7 @@ def commit_account(db):
 
 
 def save_account(user, password):
-    """Сохраняет новую учетную запись с хешем проверенного пароля"""
+    """Сохраняет user с хешем проверенного password и возвращает признак успеха"""
     user.password_hash = generate_password_hash(password)
     with open_session() as db:
         db.add(user)
@@ -172,16 +172,17 @@ def _temporary_password():
 
 
 def find_worker(db, user_id):
-    """Возвращает сотрудника по ID или None, если его нет"""
+    """Ищет сотрудника с ID user_id в db и возвращает его или None"""
     if not 1 <= user_id <= 2**63 - 1:
         return None
     return db.scalar(select(User).where(User.id == user_id, User.role == WORKER))
 
 
 def save_worker(db, worker, name, login):
-    """Сохраняет имя и логин сотрудника и выдает пароль при создании
+    """Сохраняет name и login сотрудника worker в db
 
-    Возвращает ID и временный пароль или None, если логин занят
+    При worker равном None создает учетную запись и выдает временный пароль
+    Возвращает ID и пароль, если он выдан, или None, если логин занят
     """
     password = None
     login = login.lower()
@@ -197,9 +198,10 @@ def save_worker(db, worker, name, login):
 
 
 def change_worker_access(db, worker, *, issue):
-    """Выдает или отключает доступ сотрудника и отзывает его сеансы
+    """Меняет доступ сотрудника worker в db и отзывает его сеансы
 
-    Возвращает логин и временный пароль или None при устаревшей версии
+    При issue выдает пароль, иначе отключает доступ
+    Возвращает логин и пароль, если он выдан, или None при устаревшей версии
     """
     if issue:
         password, values = _temporary_password()
@@ -224,10 +226,10 @@ def change_worker_access(db, worker, *, issue):
 
 
 def replace_password(login, current_password, new_password, reservation, *, activation, user_id):
-    """Меняет пароль после проверки прежнего и завершает все сеансы
+    """Заменяет current_password на new_password для login и отзывает сеансы
 
-    Для активации ищет сотрудника по логину, для смены пароля проверяет ID
-    При успехе вычитает попытку из счетчика reservation
+    При activation проверяет временный пароль, иначе сверяет user_id
+    Возвращает признак успеха и при успехе снимает попытку reservation
     """
     with open_session() as db, db.begin():
         query = select(User).where(User.login == login.lower())
@@ -272,7 +274,7 @@ def replace_password(login, current_password, new_password, reservation, *, acti
 @accounts.route("/activate", methods=["GET", "POST"], defaults={"activation": True}, endpoint="activate")
 @accounts.route("/password", methods=["GET", "POST"], defaults={"activation": False}, endpoint="password")
 def password_form(activation):
-    """Устанавливает первый пароль при activation или меняет текущий"""
+    """Возвращает форму активации при activation или смены пароля и обрабатывает ее отправку"""
     if not current_app.secret_key:
         abort(503)
     if activation and g.user is not None:
@@ -368,7 +370,7 @@ def register():
 @click.option("--login", prompt="Логин")
 @with_appcontext
 def create_admin(login):
-    """Создает администратора с указанным логином через консоль"""
+    """Создает администратора с логином login и паролем из консоли"""
     login = login.strip()
     click.echo("Символы пароля не отображаются. После ввода нажмите Enter")
     prompt = (
